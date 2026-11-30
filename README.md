@@ -151,6 +151,7 @@ pnpm build
 pnpm test:http       # 启动独立临时实例：入库、剧集归并、删除、收藏、封面
 pnpm test:browser    # 用本机 Edge 验证桌面、手机尺寸和原生 MP4 播放
 pnpm test:compatibility # 用 FFmpeg（含 libx265）生成 HEVC 样片，验证转码、换封装、Edge 切换和原版下载
+pnpm test:dimensions # 验证移动浏览器画面尺寸延迟及不兼容回退
 pnpm test:series     # 一次上传多集，验证归并为同一部剧并在详情页按集展示
 pnpm test:episodes   # 多季多集时，分集仍是横向网格且不截断
 pnpm test:progress   # 继续观看：保存进度、回到首页续播、看完自动清除

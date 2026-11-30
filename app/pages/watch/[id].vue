@@ -105,6 +105,19 @@ function cancelEndedCountdown() {
 
 function onEnded() {
   cancelHoldGesture()
+  cancelDimensionTimer()
+  // A very short audio-only/undecodable stream can end before the grace period.
+  // It must not be marked as watched or advance to the next episode without video.
+  if (awaitingVideoDimensions && player.value?.videoWidth === 0 && !compatibilityPending.value && !compatibilityFailed.value && !playbackError.value) {
+    if (usingCompatible.value) {
+      resetVideoDimensionsCheck()
+      playbackError.value = '浏览器仍无法解码兼容版的视频画面，可下载原文件用本地播放器观看。'
+    } else {
+      requestedPlayback = true
+      requestCompatibility(false)
+    }
+    return
+  }
   requestedPlayback = false
   if (compatibilityStatus.value && !usingCompatible.value) return
   reportProgress(true)
@@ -144,6 +157,21 @@ const compatibilityMessage = computed(() => compatibilityStatus.value?.message ?
 const playWhenCompatible = ref(false)
 let requestedPlayback = false
 let compatibilityPosition: number | undefined
+// Some mobile browsers report zero dimensions at loadedmetadata and only expose
+// the video track later. Do not turn that transient state into a transcode.
+const videoDimensionGraceMs = 3_000
+let dimensionTimer: ReturnType<typeof setTimeout> | undefined
+let awaitingVideoDimensions = false
+
+function cancelDimensionTimer() {
+  if (dimensionTimer !== undefined) clearTimeout(dimensionTimer)
+  dimensionTimer = undefined
+}
+
+function resetVideoDimensionsCheck() {
+  cancelDimensionTimer()
+  awaitingVideoDimensions = false
+}
 
 const unavailableTitle = computed(() => invalidEpisode.value ? '找不到这一集' : '没有可播放的文件')
 const unavailableMessage = computed(() => {
@@ -332,6 +360,7 @@ function requestCompatibility(checkOriginal: boolean, retry = false) {
     playWhenCompatible.value = requestedPlayback || !element.paused
     compatibilityPosition = Number.isFinite(element.currentTime) ? element.currentTime : undefined
   }
+  resetVideoDimensionsCheck()
   void prepareCompatibility(checkOriginal)
   element.pause()
   revealControls()
@@ -342,17 +371,12 @@ function onLoadedMetadata() {
   if (!element || element.readyState < 1) return
   applyPlaybackRate()
   syncTransport()
-  // A browser can accept the AAC track, report valid metadata and never raise
-  // a media error, while silently dropping a video track it cannot decode.
   if (element.videoWidth === 0) {
-    if (usingCompatible.value) {
-      element.pause()
-      playbackError.value = '浏览器仍无法解码兼容版的视频画面，可下载原文件用本地播放器观看。'
-    } else {
-      requestCompatibility(false)
-    }
+    awaitingVideoDimensions = true
+    checkVideoDimensions()
     return
   }
+  resetVideoDimensionsCheck()
   playbackError.value = ''
   if (usingCompatible.value && compatibilityPosition && compatibilityPosition < element.duration - 1) {
     element.currentTime = compatibilityPosition
@@ -363,7 +387,55 @@ function onLoadedMetadata() {
   showTitleCard()
 }
 
+// Wait until playback has actually been requested and media data has arrived.
+// Metadata, loadeddata and even canplay can all precede the first nonzero size on
+// OPPO; resize normally supplies it shortly afterwards. A bounded wait still
+// catches an audio track playing while an unsupported video track is dropped.
+function checkVideoDimensions() {
+  const element = player.value
+  if (!element || element.readyState < 1 || compatibilityPending.value || compatibilityFailed.value || playbackError.value) return
+  if (element.videoWidth > 0) {
+    if (awaitingVideoDimensions) onLoadedMetadata()
+    else cancelDimensionTimer()
+    return
+  }
+  awaitingVideoDimensions = true
+  if (!requestedPlayback || element.paused || element.readyState < 2 || dimensionTimer !== undefined) return
+  const source = playbackUrl.value
+  const key = videoKey.value
+  dimensionTimer = setTimeout(() => {
+    dimensionTimer = undefined
+    if (element !== player.value || source !== playbackUrl.value || key !== videoKey.value
+      || !requestedPlayback || element.paused || element.error || compatibilityPending.value || compatibilityFailed.value) return
+    if (element.videoWidth > 0) {
+      onLoadedMetadata()
+      return
+    }
+    // Do not mistake a stalled network request for an unsupported codec. A later
+    // loadeddata/canplay event can restart the check when data arrives.
+    if (element.readyState < 2) return
+    if (usingCompatible.value) {
+      resetVideoDimensionsCheck()
+      element.pause()
+      playbackError.value = '浏览器仍无法解码兼容版的视频画面，可下载原文件用本地播放器观看。'
+    } else {
+      requestCompatibility(false)
+    }
+  }, videoDimensionGraceMs)
+}
+
+function onVideoData() {
+  syncTransport()
+  checkVideoDimensions()
+}
+
+function onVideoCanPlay() {
+  onVideoData()
+  if (player.value?.videoWidth && !compatibilityPending.value && !compatibilityFailed.value) showTitleCard()
+}
+
 function reportPlaybackError() {
+  resetVideoDimensionsCheck()
   const code = player.value?.error?.code
   if (code === 2) {
     playbackError.value = '视频读取中断。请检查局域网连接，或尝试下载原文件。'
@@ -378,6 +450,7 @@ function reportPlaybackError() {
 function reloadVideo() {
   if (!player.value || compatibilityPending.value) return
   const previous = playbackUrl.value
+  resetVideoDimensionsCheck()
   resetCompatibility()
   playbackError.value = ''
   compatibilityPosition = undefined
@@ -483,6 +556,7 @@ function playVideo(element: HTMLVideoElement) {
     if (element !== player.value || url !== playbackUrl.value || key !== videoKey.value) return
     if (error instanceof DOMException && error.name === 'NotAllowedError') {
       requestedPlayback = false
+      cancelDimensionTimer()
       showPlayerNotice('浏览器限制了自动播放，请点击播放继续', 'warning')
     }
   })
@@ -497,11 +571,13 @@ function onPlay() {
   }
   cancelEndedCountdown()
   syncTransport()
+  checkVideoDimensions()
   revealControls()
   showZoneHintOnce()
 }
 
 function onPause() {
+  cancelDimensionTimer()
   cancelHoldGesture()
   if (!compatibilityPending.value && !player.value?.error) requestedPlayback = false
   reportProgress(true)
@@ -919,6 +995,7 @@ function handlePlayerKey(event: KeyboardEvent) {
   if (delta && seekBy(delta)) event.preventDefault()
 }
 watch(videoKey, () => {
+  resetVideoDimensionsCheck()
   cancelHoldGesture()
   playbackError.value = ''
   requestedPlayback = false
@@ -952,7 +1029,10 @@ watch(videoKey, () => {
   playVideo(element)
 }, { flush: 'post' })
 
-watch(playbackUrl, () => { cancelHoldGesture() }, { flush: 'sync' })
+watch(playbackUrl, () => {
+  resetVideoDimensionsCheck()
+  cancelHoldGesture()
+}, { flush: 'sync' })
 
 watch(usingCompatible, (ready) => {
   if (!ready || !player.value) return
@@ -976,7 +1056,8 @@ function initTransport(element: HTMLVideoElement) {
   else if (element.readyState >= 1) onLoadedMetadata()
 }
 
-watch(player, (element) => {
+watch(player, (element, previous) => {
+  if (previous && previous !== element) resetVideoDimensionsCheck()
   if (holdSpeedElement && holdSpeedElement !== element) cancelHoldGesture()
   if (element) initTransport(element)
 }, { flush: 'post' })
@@ -1007,6 +1088,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', syncFullscreen)
   window.removeEventListener('pagehide', flushProgress)
   flushProgress()
+  resetVideoDimensionsCheck()
   if (noticeTimer !== undefined) clearTimeout(noticeTimer)
   if (reportTimer !== undefined) clearTimeout(reportTimer)
   if (hideTimer !== undefined) clearTimeout(hideTimer)
@@ -1019,6 +1101,7 @@ onBeforeUnmount(() => {
 })
 
 function flushProgress() {
+  cancelDimensionTimer()
   cancelHoldGesture()
   reportProgress(true)
 }
@@ -1089,8 +1172,9 @@ function flushProgress() {
             preload="metadata"
             @error="reportPlaybackError"
             @loadedmetadata="onLoadedMetadata"
-            @loadeddata="syncTransport"
-            @canplay="syncTransport(); !compatibilityPending && !compatibilityFailed && showTitleCard()"
+            @loadeddata="onVideoData"
+            @canplay="onVideoCanPlay"
+            @resize="onVideoData"
             @progress="syncTransport"
             @timeupdate="scheduleReport(); syncTransport()"
             @durationchange="syncTransport"
@@ -1098,6 +1182,7 @@ function flushProgress() {
             @enterpictureinpicture="pipActive = true"
             @leavepictureinpicture="pipActive = false"
             @play="onPlay"
+            @playing="onVideoData"
             @pause="onPause"
             @ended="onEnded"
             @click="onVideoClick"

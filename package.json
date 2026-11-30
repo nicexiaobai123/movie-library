@@ -23,6 +23,7 @@
     "test:classify": "node --test tests/admin-classify.test.mjs",
     "test:player": "node --test tests/player-controls.test.mjs",
     "test:compatibility": "node --test tests/compatibility.test.mjs",
+    "test:dimensions": "node --test tests/mobile-video-dimensions.test.mjs",
     "test:touch": "node --test tests/touch-playback.test.mjs",
     "test:desktop": "node --test tests/desktop-player.test.mjs",
     "test:next": "node --test tests/next-episode.test.mjs",

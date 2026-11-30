@@ -9,15 +9,14 @@ import { assertStatus, runtimeFixture, waitFor, within } from './helpers/runtime
 const exec = promisify(execFile)
 const ffmpeg = process.env.NUXT_LIBRARY_FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.NUXT_LIBRARY_FFPROBE_PATH || 'ffprobe'
-// Run against a built app with `pnpm test:compatibility`. Both tests skip when
-// FFmpeg/ffprobe are absent; fixture generation needs libx265 and AAC support.
-// A blocked binary (Windows Application Control) is treated like a missing one,
-// because the assertions below read codecs through ffprobe directly.
-const missingTools = [ffmpeg, ffprobe].filter(command => {
-  const probe = spawnSync(command, ['-version'], { stdio: 'ignore', timeout: 5_000, windowsHide: true })
-  return Boolean(probe.error)
-})
-const skip = missingTools.length ? `FFmpeg/ffprobe not installed: ${missingTools.join(', ')}` : false
+// The fixture needs FFmpeg with libx265/AAC. FFprobe is optional, as in the
+// application: a missing or blocked FFprobe can fall back to FFmpeg's input banner.
+function toolAvailable(command) {
+  const result = spawnSync(command, ['-version'], { stdio: 'ignore', timeout: 5_000, windowsHide: true })
+  return !result.error && result.status === 0
+}
+const ffprobeAvailable = toolAvailable(ffprobe)
+const skip = toolAvailable(ffmpeg) ? false : `FFmpeg unavailable: ${ffmpeg}`
 const runOptions = { timeout: 30_000, windowsHide: true }
 const dimensions = [160, 96]
 const filename = '远山来信 - 兼容播放 (2024).mp4'
@@ -42,10 +41,22 @@ async function makeHevc(fx) {
 }
 
 async function codecs(path) {
-  const { stdout } = await exec(ffprobe, [
-    '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', path,
+  if (ffprobeAvailable) {
+    const { stdout } = await exec(ffprobe, [
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', path,
+    ], runOptions)
+    return Object.fromEntries(JSON.parse(stdout).streams.map(stream => [stream.codec_type, stream.codec_name]))
+  }
+  const { stderr } = await exec(ffmpeg, [
+    '-hide_banner', '-nostdin', '-i', path, '-map', '0:v?', '-map', '0:a?',
+    '-c', 'copy', '-t', '0.1', '-f', 'null', '-',
   ], runOptions)
-  return Object.fromEntries(JSON.parse(stdout).streams.map(stream => [stream.codec_type, stream.codec_name]))
+  const streams = {}
+  for (const line of stderr.split('Stream mapping:', 1)[0].split(/\r?\n/)) {
+    const match = /^\s*Stream #0:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?:\s*(Video|Audio):\s*([a-z0-9_]+)/i.exec(line)
+    if (match) streams[match[1].toLowerCase()] = match[2].toLowerCase()
+  }
+  return streams
 }
 
 async function catalog(fx) {
@@ -176,12 +187,11 @@ async function probeHevc(context, base, originalUrl) {
         resolve({ outcome, error: video.error?.code, width: video.videoWidth, height: video.videoHeight,
           advertised: video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0,mp4a.40.2"') })
       }
-      video.addEventListener('loadedmetadata', () => {
-        if (!video.videoWidth || !video.videoHeight) finish('no-dimensions')
-      })
+      // Zero dimensions at loadedmetadata can be temporary on mobile browsers;
+      // only classify it as unsupported if no frame or dimensions arrive in time.
       video.addEventListener('error', () => finish('decode-error'))
       video.requestVideoFrameCallback(() => finish('has-video'))
-      timer = setTimeout(() => finish('timed-out'), 12_000)
+      timer = setTimeout(() => finish(!video.videoWidth || !video.videoHeight ? 'no-dimensions' : 'timed-out'), 12_000)
       video.src = source
       video.muted = true
       void video.play().catch(() => {})
@@ -257,10 +267,17 @@ async function assertBrowserFallback(context, fx, item, trigger, replacement) {
       }
       await route.continue()
     })
-    const [post] = await Promise.all([
-      page.waitForResponse(response => response.url() === statusUrl && response.request().method() === 'POST', { timeout: 20_000 }),
-      page.goto(`${fx.base}/watch/${item.titleId}`, { waitUntil: 'domcontentloaded' }),
-    ])
+    const postPromise = page.waitForResponse(response => response.url() === statusUrl && response.request().method() === 'POST', { timeout: 20_000 })
+    await page.goto(`${fx.base}/watch/${item.titleId}`, { waitUntil: 'domcontentloaded' })
+    if (trigger === 'no-dimensions') {
+      await page.waitForFunction(source => window.originalMediaEvents.some(event => event.source === source
+        && event.type === 'loadedmetadata' && event.width === 0), originalUrl, { timeout: 10_000 })
+      assert.equal(posted, false, 'zero dimensions during preload do not queue a conversion')
+      assert.ok(await page.locator('.watch-stage video').evaluate(video => video.paused), 'an unopened watch page stays paused')
+      // A truly unsupported track still gets a bounded retry once playback is requested.
+      await page.locator('[data-test="player-play"]').click({ timeout: 10_000 })
+    }
+    const post = await postPromise
     assert.equal(post.status(), 202, await post.text())
     const originalEvents = (await page.evaluate(() => window.originalMediaEvents)).filter(event => event.source === originalUrl)
     assert.ok(originalEvents.some(event => trigger === 'no-dimensions'
@@ -270,8 +287,12 @@ async function assertBrowserFallback(context, fx, item, trigger, replacement) {
     const warning = page.locator('[data-test="compatibility-status"]')
     await warning.waitFor({ state: 'visible', timeout: 10_000 })
     assert.match(await warning.innerText(), /兼容/)
-    assert.ok(await page.locator('.watch-stage video').evaluate(video => video.paused), 'an unopened watch page stays paused')
-    await page.locator('[data-test="player-play"]').click({ timeout: 10_000 })
+    assert.ok(await page.locator('.watch-stage video').evaluate(video => video.paused), 'the original stream is paused while generating')
+    if (trigger === 'no-dimensions') {
+      assert.match(await page.locator('[data-test="compatibility-play"]').innerText(), /就绪后将自动播放/)
+    } else {
+      await page.locator('[data-test="player-play"]').click({ timeout: 10_000 })
+    }
     permitPolling.resolve()
     // There is no second gesture, source assignment, or video.play() call in
     // the test: playback intent must survive the automatic source switch.
