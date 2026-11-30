@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
 import { access, copyFile, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -7,6 +8,11 @@ import {
 } from './helpers/runtime.mjs'
 
 const fixture = await readFile(sample)
+const ffmpeg = process.env.NUXT_LIBRARY_FFMPEG_PATH || 'ffmpeg'
+// Only the Matroska case needs FFmpeg to produce its fixture.
+const ffmpegSkip = spawnSync(ffmpeg, ['-version'], { stdio: 'ignore', timeout: 5_000, windowsHide: true }).error?.code
+  ? 'FFmpeg is not installed'
+  : false
 const queryName = (endpoint, name) => `/api/admin/${endpoint}?name=${encodeURIComponent(name)}`
 const bytes = res => res.arrayBuffer().then(body => Buffer.from(body))
 
@@ -162,6 +168,48 @@ test('deleting a file from the folder removes it from the library on the next sc
   assert.equal(left.items[0].title, '留存的作品')
   // The title that lost its only file is gone with it.
   assert.equal((await fx.request(`/api/library/${card.id}`)).status, 404)
+})
+
+test('a Matroska file is indexed, streamed as such and downloads intact', {
+  timeout: 90_000, skip: ffmpegSkip,
+}, async t => {
+  const fx = await runtimeFixture(t, { interval: 0, stable: 100 })
+  const op = operations(fx)
+  await fx.login()
+  const name = '远山来信 (2024).mkv'
+  const path = within(fx.media, name)
+  // FFmpeg writes the fixture itself; execFile's callback must settle before the
+  // bytes are read, so it is awaited rather than fired and forgotten.
+  await new Promise((resolve, reject) => {
+    execFile(ffmpeg, [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=160x96:rate=12',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '3',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '48k', path,
+    ], { timeout: 60_000, windowsHide: true }, error => error ? reject(error) : resolve())
+  })
+  const original = await readFile(path)
+  assert.equal((await fx.scan()).state, 'success')
+  const item = (await op.admin()).items.find(entry => entry.fileName === name)
+  assert.ok(item?.id, 'the MKV was indexed')
+  assert.equal(item.available, true, 'the MKV is available')
+  const titled = await op.title(item.titleId)
+  // Runtime is shown in whole minutes; a 3-second clip rounds up to 1.
+  assert.equal(titled.runtime, 1, `runtime was ${titled.runtime}`)
+
+  const streamed = await assertStatus(await fx.request(`/api/media/${item.id}`), 200)
+  assert.equal(streamed.headers.get('content-type'), 'video/x-matroska')
+  assert.deepEqual(await bytes(streamed), original)
+  const head = await assertStatus(await fx.request(`/api/media/${item.id}`, { method: 'HEAD' }), 200)
+  assert.equal(Number(head.headers.get('content-length')), original.length)
+  const download = await assertStatus(await fx.request(`/api/media/${item.id}/download`), 200)
+  assert.match(download.headers.get('content-disposition') || '', /^attachment/)
+  assert.deepEqual(await bytes(download), original)
+  // 上传 accepts the same container, and still rejects content that does not
+  // match the extension it claims.
+  const uploaded = await op.upload('另一部 (2023).mkv', 201, original)
+  assert.equal((await uploaded.json()).item.fileName, '另一部 (2023).mkv')
+  await op.upload('伪装成 MKV (2023).mkv', 422)
 })
 
 test('an unreadable media root keeps the library and reports the failure', { timeout: 60_000 }, async t => {

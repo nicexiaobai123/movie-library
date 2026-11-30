@@ -57,6 +57,7 @@ export async function runtimeFixture(t, options = {}) {
   const logs = []
   const env = {
     ...process.env,
+    ...options.env,
     NITRO_HOST: host, NITRO_PORT: String(port),
     NUXT_LIBRARY_DB_PATH: db, NUXT_LIBRARY_MEDIA_ROOT: media,
     NUXT_LIBRARY_SCAN_INTERVAL_MS: String(options.interval ?? 0), NUXT_LIBRARY_STABLE_MS: String(options.stable ?? 100),
@@ -64,11 +65,14 @@ export async function runtimeFixture(t, options = {}) {
     NUXT_LIBRARY_ALLOWED_ORIGINS: base, NUXT_LIBRARY_SECURE_COOKIES: 'false',
   }
   let service
-  t.after(async () => {
+  const stopService = async () => {
     if (service && service.exitCode === null && service.signalCode === null) {
       service.kill()
       await new Promise(resolve => service.once('exit', resolve))
     }
+  }
+  t.after(async () => {
+    await stopService()
     assert.equal(dirname(resolve(root)), temp)
     assert.match(root.slice(temp.length + 1), /^night-lib-test-[a-z0-9]+$/i)
     await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
@@ -127,7 +131,11 @@ export async function runtimeFixture(t, options = {}) {
     await copyFile(source, path)
     return path
   }
-  return { root, media, db, base, port, username, password, login, scan, stage, request, logs, cookie: () => cookie }
+  return {
+    root, media, db, base, port, username, password, login, scan, stage, request, logs, cookie: () => cookie,
+    // Scripts outside node:test close the fixture themselves; tests use t.after.
+    shutdown: () => stopService(),
+  }
 }
 
 // Visitor accounts live in their own cookie, so tests keep that separately from

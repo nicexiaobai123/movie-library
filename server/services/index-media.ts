@@ -50,6 +50,7 @@ export function indexMedia(
       available: available ? 1 : 0,
     })
     store.associate(existing.id, titleId, episodeId)
+    if (titleId) store.setRuntime(titleId, durationSeconds ?? null)
     return { id: existing.id, titleId }
   }
 
@@ -57,6 +58,7 @@ export function indexMedia(
     relative_path: entry.relative, path_key: key, size: entry.stamp.size, mtime: entry.stamp.mtime,
     available: available ? 1 : 0, title_id: titleId, episode_id: episodeId,
   })
+  if (titleId) store.setRuntime(titleId, durationSeconds ?? null)
   return { id, titleId }
 }
 

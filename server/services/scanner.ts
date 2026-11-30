@@ -3,7 +3,7 @@ import type { ScanResult, ScanStatus } from '../../shared/types/library.ts'
 import type { LibraryStore } from '../db/library.ts'
 import type { LibraryConfig } from '../domain/config.ts'
 import { errorCode, LibraryError } from '../domain/errors.ts'
-import { readDuration, validMp4 } from '../storage/formats.ts'
+import { readVideoDuration, validVideo } from '../storage/formats.ts'
 import { assertRootUnchanged, fileStamp, inspectMediaFile, inventory, isMissing, openMediaFile, resolveMediaRoot, sameStamp } from '../storage/paths.ts'
 import type { FoundFile } from '../storage/paths.ts'
 import { sweepStaging } from '../storage/uploads.ts'
@@ -30,8 +30,8 @@ export function createScanner(store: LibraryStore, config: LibraryConfig, upload
         let file: Awaited<ReturnType<typeof openMediaFile>> | undefined
         try {
           file = await openMediaFile(root, entry.relative)
-          const valid = sameStamp(file.stamp, entry.stamp) && await validMp4(file.file, file.stamp.size)
-          const duration = valid ? await readDuration(file.file, file.stamp.size) : null
+          const valid = sameStamp(file.stamp, entry.stamp) && await validVideo(file.file, file.stamp.size, entry.relative)
+          const duration = valid ? await readVideoDuration(file.file, file.stamp.size, entry.relative) : null
           stable.set(key, { entry, valid, duration })
         } catch (error) {
           // A file that vanished or cannot be read between listing and opening is

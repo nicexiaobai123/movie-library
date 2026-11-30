@@ -7,10 +7,10 @@ import { adminMedia, parseList } from '../db/library.ts'
 import { recognize } from '../domain/recognition.ts'
 import type { LibraryConfig } from '../domain/config.ts'
 import { errorCode, LibraryError } from '../domain/errors.ts'
-import { posterMime, readDuration, validMp4, verifyPoster } from '../storage/formats.ts'
+import { posterMime, readVideoDuration, validVideo, verifyPoster } from '../storage/formats.ts'
 import {
   assertFileName, ensureMediaDirectory, inspectMediaFile, isMissing, openMediaFile, pathKey,
-  posterFolder, resolveMediaRoot, sameStamp, uploadFolder, videoFileName,
+  posterFolder, resolveMediaRoot, sameStamp, uploadFolder, videoFileName, videoMime,
 } from '../storage/paths.ts'
 import { placeFile, receiveFile } from '../storage/uploads.ts'
 import type { UploadInput } from '../storage/uploads.ts'
@@ -52,7 +52,7 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
   // the same indexing path then gives it a title.
   async function uploadVideo(input: UploadInput): Promise<AdminMedia> {
     const name = assertFileName(input.name)
-    if (!videoFileName(name)) throw new LibraryError(415, '请选择 MP4 视频，且不要使用临时文件名。')
+    if (!videoFileName(name)) throw new LibraryError(415, '请选择 MP4 或 MKV 视频，且不要使用临时文件名。')
     const relative = `${uploadFolder}/${name}`
     const key = pathKey(relative)
     if (uploading.has(key)) throw new LibraryError(409, '同名文件正在上传，请稍后检查入库结果。')
@@ -62,8 +62,8 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
       const directory = await ensureMediaDirectory(root, uploadFolder)
       let duration: number | null = null
       const staged = await receiveFile(root, input, config.maxUploadBytes, async (file, size) => {
-        if (!await validMp4(file, size)) throw new LibraryError(422, '文件不是完整的 MP4，无法入库。')
-        duration = await readDuration(file, size)
+        if (!await validVideo(file, size, name)) throw new LibraryError(422, '文件不是完整的 MP4 或 MKV，无法入库。')
+        duration = await readVideoDuration(file, size, name)
       })
       try {
         await placeFile(root, staged.path, directory, name)
@@ -165,6 +165,7 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
       return {
         file: verified.file, size: verified.stamp.size, mtime: verified.stamp.mtime,
         name: posix.basename(row.relative_path), path: verified.path, root: root.path,
+        mime: videoMime(row.relative_path),
       }
     } catch (error) {
       if (isMissing(error) || (error instanceof LibraryError && error.status === 400)) throw new LibraryError(404, noFile)

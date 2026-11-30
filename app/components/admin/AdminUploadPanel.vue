@@ -36,7 +36,7 @@ function chooseFiles(event: Event) {
   const rejected: string[] = []
   const accepted: File[] = []
   for (const file of files) {
-    if (!/\.mp4$/i.test(file.name) || file.size === 0) rejected.push(`${file.name}：不是有效的 MP4`)
+    if (!/\.(?:mp4|m4v|mkv)$/i.test(file.name) || file.size === 0) rejected.push(`${file.name}：不是有效的 MP4 或 MKV`)
     else if (file.name.length > 240) rejected.push(`${file.name}：文件名过长`)
     else if (accepted.some(item => item.name === file.name)) rejected.push(`${file.name}：重复选择`)
     else accepted.push(file)
@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
     <header class="upload-intro">
       <!-- The tab already names this panel; the hint below is the useful part. -->
       <h2 id="admin-upload-title" class="visually-hidden">上传视频</h2>
-      <p id="admin-upload-help">可一次选择多个 MP4。剧集请让文件名带集号，例如「潮声来处 S01E02.mp4」或「潮声来处 第02集.mp4」，系统会归到同一部剧。</p>
+      <p id="admin-upload-help">可一次选择多个 MP4 或 MKV。剧集请让文件名带集号，例如「潮声来处 S01E02.mp4」或「潮声来处 第02集.mp4」，系统会归到同一部剧。</p>
     </header>
 
     <form class="upload-form" @submit.prevent="upload">
@@ -138,7 +138,7 @@ onBeforeUnmount(() => {
           ref="input"
           class="visually-hidden"
           type="file"
-          accept=".mp4,video/mp4"
+          accept=".mp4,.m4v,.mkv,video/mp4,video/x-matroska"
           multiple
           aria-describedby="admin-upload-help"
           :disabled="uploading || disabled"

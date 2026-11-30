@@ -1,7 +1,7 @@
 import { lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, extname, join, relative, resolve, sep } from 'node:path'
 import { LibraryError, errorCode } from '../domain/errors.ts'
 
 export const stagingFolder = '.night-library-staging'
@@ -31,8 +31,25 @@ export function assertFileName(input: string): string {
   return input
 }
 
+// MP4 and Matroska are both accepted; both are read by FFmpeg and both play in
+// Chromium-based browsers. The list is a name filter only, not a decode check.
+const videoExtensions = new Map([
+  ['.mp4', 'video/mp4'],
+  ['.m4v', 'video/mp4'],
+  ['.mkv', 'video/x-matroska'],
+])
+const temporaryVideoName = /\.(?:part|tmp|download|crdownload|incomplete|partial)\.[a-z0-9]+$/i
+
 export function videoFileName(name: string): boolean {
-  return /\.mp4$/i.test(name) && !/(?:\.part|\.tmp|\.download|\.crdownload|\.incomplete|\.partial)\.mp4$/i.test(name)
+  return videoExtensions.has(extname(name).toLowerCase()) && !temporaryVideoName.test(name)
+}
+
+export function videoMime(name: string): string {
+  return videoExtensions.get(extname(name).toLowerCase()) ?? 'video/mp4'
+}
+
+export function isMp4Name(name: string): boolean {
+  return ['.mp4', '.m4v'].includes(extname(name).toLowerCase())
 }
 
 export function pathKey(path: string): string {

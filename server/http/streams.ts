@@ -29,7 +29,7 @@ async function stream(event: H3Event, file: FileHandle, range?: { start: number;
 }
 
 type VideoOpener = (id: string) => Promise<{
-  file: FileHandle; size: number; mtime: number; name: string; etagKey?: string; release?: () => void
+  file: FileHandle; size: number; mtime: number; name: string; etagKey?: string; mime?: string; release?: () => void
 }>
 
 export async function sendVideo(event: H3Event, runtime: LibraryRuntime, attachment: boolean, open: VideoOpener = id => runtime.catalog.video(id)): Promise<void> {
@@ -55,7 +55,7 @@ export async function sendVideo(event: H3Event, runtime: LibraryRuntime, attachm
       event.node.res.end()
       return
     }
-    setHeader(event, 'Content-Type', 'video/mp4')
+    setHeader(event, 'Content-Type', video.mime ?? 'video/mp4')
     setHeader(event, 'Content-Disposition', disposition(video.name, attachment))
     if (range) {
       setResponseStatus(event, 206)

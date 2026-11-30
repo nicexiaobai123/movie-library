@@ -11,8 +11,12 @@ const ffmpeg = process.env.NUXT_LIBRARY_FFMPEG_PATH || 'ffmpeg'
 const ffprobe = process.env.NUXT_LIBRARY_FFPROBE_PATH || 'ffprobe'
 // Run against a built app with `pnpm test:compatibility`. Both tests skip when
 // FFmpeg/ffprobe are absent; fixture generation needs libx265 and AAC support.
-const missingTools = [ffmpeg, ffprobe].filter(command =>
-  spawnSync(command, ['-version'], { stdio: 'ignore', timeout: 5_000, windowsHide: true }).error?.code === 'ENOENT')
+// A blocked binary (Windows Application Control) is treated like a missing one,
+// because the assertions below read codecs through ffprobe directly.
+const missingTools = [ffmpeg, ffprobe].filter(command => {
+  const probe = spawnSync(command, ['-version'], { stdio: 'ignore', timeout: 5_000, windowsHide: true })
+  return Boolean(probe.error)
+})
 const skip = missingTools.length ? `FFmpeg/ffprobe not installed: ${missingTools.join(', ')}` : false
 const runOptions = { timeout: 30_000, windowsHide: true }
 const dimensions = [160, 96]

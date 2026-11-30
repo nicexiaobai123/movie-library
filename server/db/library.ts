@@ -13,6 +13,8 @@ export interface TitleRecord {
   year: number | null
   description: string
   poster_path: string | null
+  // Filled by the scan from the file's own header, in whole minutes.
+  runtime: number | null
   identity_key: string | null
   created_at: string
   cast_members: string
@@ -85,7 +87,7 @@ export function libraryStore(db: DatabaseSync) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     editTitle: db.prepare(`UPDATE titles SET title = ?, year = ?, description = ?, poster_path = ?, cast_members = ? WHERE id = ?`),
     setKind: db.prepare('UPDATE titles SET kind = ?, identity_key = ? WHERE id = ?'),
-    fillRuntime: db.prepare('DELETE FROM titles WHERE id = ?'),
+    setRuntime: db.prepare('UPDATE titles SET runtime = ? WHERE id = ?'),
     deleteTitle: db.prepare('DELETE FROM titles WHERE id = ?'),
     episode: db.prepare('SELECT * FROM episodes WHERE id = ?'),
     episodeAt: db.prepare('SELECT * FROM episodes WHERE title_id = ? AND season = ? AND episode = ?'),
@@ -120,7 +122,7 @@ export function libraryStore(db: DatabaseSync) {
       title: row.title,
       year: row.year,
       posterUrl: row.poster_path ? posterUrl(row.id) : null,
-      runtime: null,
+      runtime: runtimeOf(row),
       cast: parseList(row.cast_members),
       addedAt: row.created_at,
     }
@@ -129,9 +131,10 @@ export function libraryStore(db: DatabaseSync) {
   const publishedByKind = (kind: LibraryKind, limit = -1) => sql.published.all(kind, limit) as unknown as TitleRecord[]
   const publishedRows = () => publishedByKind('movie').concat(publishedByKind('series'))
 
-  // Runtime is a property of the files, not the title, so it is summed on read.
-  function runtimeOf(titleId: string): number | null {
-    return null
+  // Runtime is stored on the title by the scan (from each file's header). Reading
+  // it from the row the caller already has avoids a query per card in a list.
+  function runtimeOf(row: Pick<TitleRecord, 'runtime'>): number | null {
+    return row.runtime ?? null
   }
 
   function browse(query: BrowseQuery): BrowseResult {
@@ -217,7 +220,7 @@ export function libraryStore(db: DatabaseSync) {
     titles: (): AdminTitle[] => (sql.allTitles.all() as unknown as TitleRecord[]).map(row => ({
       id: row.id, kind: row.kind, title: row.title, year: row.year, description: row.description,
       posterPath: row.poster_path, posterUrl: row.poster_path ? posterUrl(row.id) : null,
-      runtime: null, cast: parseList(row.cast_members),
+      runtime: runtimeOf(row), cast: parseList(row.cast_members),
     })),
     findIdentity: (key: string) => sql.identity.get(key) as unknown as TitleRecord | undefined,
     createTitle(kind: LibraryKind, metadata: TitleMetadata, identityKey: string | null) {
@@ -228,6 +231,12 @@ export function libraryStore(db: DatabaseSync) {
     },
     editTitle(id: string, metadata: TitleMetadata) {
       sql.editTitle.run(metadata.title, metadata.year, metadata.description, metadata.poster_path, metadata.cast_members, id)
+    },
+    // The scan reads a duration from each file's header; the title keeps it so
+    // the cards and detail page can show a runtime without touching the file.
+    setRuntime(titleId: string, seconds: number | null) {
+      const minutes = seconds === null ? null : Math.max(1, Math.round(seconds / 60))
+      sql.setRuntime.run(minutes, titleId)
     },
     deleteTitle: (id: string) => { sql.deleteTitle.run(id) },
     // Re-classifying a title keeps its files: the identity is rebuilt so two titles

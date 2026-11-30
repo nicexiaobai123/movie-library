@@ -9,7 +9,9 @@ import { pathKey } from '../storage/paths.ts'
 import type { Catalog } from './catalog.ts'
 import { encodeCompatibility, TranscodeError } from './transcode.ts'
 
-const recipe = 'h264-aac-v1'
+// Bumping the recipe invalidates every cached derivative: the encoder, quality
+// target, and copy paths all changed, so old files must not be served as current.
+const recipe = 'h264-aac-v2'
 const maxSourceBytes = 64 * 1024 ** 3
 const minimumOutputSpace = 16 * 1024 ** 2
 const maxWaiting = 8
