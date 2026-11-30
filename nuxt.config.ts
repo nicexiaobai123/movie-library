@@ -28,6 +28,9 @@ export default defineNuxtConfig({
       maxUploadBytes: 32 * 1024 ** 3,
       allowedOrigins: '',
       secureCookies: false,
+      compatibilityEnabled: true,
+      ffmpegPath: 'ffmpeg',
+      ffprobePath: 'ffprobe',
     },
   },
 })

@@ -141,6 +141,19 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
     return openVideoFile(row)
   }
 
+  async function compatibilitySource(id: string) {
+    const source = await video(id)
+    try {
+      const info = await source.file.stat({ bigint: true })
+      if (Number(info.size) !== source.size || Math.trunc(Number(info.mtimeNs) / 1e6) !== source.mtime) {
+        throw new LibraryError(404, '文件有变化，等扫描确认后即可访问。')
+      }
+      return { path: source.path, root: source.root, size: source.size, info }
+    } finally {
+      await source.file.close()
+    }
+  }
+
   async function openVideoFile(row: { relative_path: string; size: number; mtime: number }) {
     try {
       const root = await resolveMediaRoot(config.mediaRoot)
@@ -149,7 +162,10 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
         await verified.file.close().catch(() => {})
         throw new LibraryError(404, '文件有变化，等扫描确认后即可访问。')
       }
-      return { file: verified.file, size: verified.stamp.size, mtime: verified.stamp.mtime, name: posix.basename(row.relative_path) }
+      return {
+        file: verified.file, size: verified.stamp.size, mtime: verified.stamp.mtime,
+        name: posix.basename(row.relative_path), path: verified.path, root: root.path,
+      }
     } catch (error) {
       if (isMissing(error) || (error instanceof LibraryError && error.status === 400)) throw new LibraryError(404, noFile)
       if (error instanceof LibraryError) throw error
@@ -294,7 +310,7 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
   return {
     cards: store.browse, browse: store.browse, home: store.home, detail: store.detail,
     actors: () => ({ items: store.actors() }),
-    scanner, video, preview, poster, uploadPoster, uploadVideo, edit, classifyMany,
+    scanner, video, preview, poster, uploadPoster, uploadVideo, edit, classifyMany, compatibilitySource,
     forAdmin: (): AdminLibrary => ({
       items: store.adminFiles().map(adminMedia),
       titles: store.titles(),

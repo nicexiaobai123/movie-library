@@ -5,6 +5,7 @@ import MovieCard from '~/components/public/MovieCard.vue'
 import PublicIcon from '~/components/public/Icon.vue'
 import LibraryState from '~/components/public/LibraryState.vue'
 import { recordPlaybackProgress, useContinueWatching } from '~/composables/useProgress'
+import { usePlaybackCompatibility } from '~/composables/usePlaybackCompatibility'
 import { useUserSession } from '~/composables/useUser'
 
 const route = useRoute()
@@ -103,6 +104,8 @@ function cancelEndedCountdown() {
 }
 
 function onEnded() {
+  requestedPlayback = false
+  if (compatibilityStatus.value && !usingCompatible.value) return
   reportProgress(true)
   syncTransport()
   revealControls()
@@ -123,6 +126,23 @@ const media = computed(() => detail.value?.kind === 'movie' ? detail.value.movie
 const sourceUrl = computed(() => media.value?.available ? `/api/media/${encodeURIComponent(media.value.id)}` : undefined)
 const downloadUrl = computed(() => sourceUrl.value ? `${sourceUrl.value}/download` : undefined)
 const videoKey = computed(() => JSON.stringify([sourceUrl.value, activeEpisode.value?.id]))
+const {
+  status: compatibilityStatus,
+  pending: compatibilityPending,
+  playbackUrl,
+  usingCompatible,
+  prepare: prepareCompatibility,
+  reset: resetCompatibility,
+} = usePlaybackCompatibility(sourceUrl)
+const compatibilityFailed = computed(() => compatibilityStatus.value?.state === 'failed' || compatibilityStatus.value?.state === 'unavailable')
+const compatibilityMessage = computed(() => compatibilityStatus.value?.message ?? (
+  compatibilityStatus.value?.state === 'processing'
+    ? '正在生成兼容版，完成后就可以观看。'
+    : compatibilityFailed.value ? '未能生成兼容版，可下载原文件观看。' : '正在排队生成兼容版…'
+))
+const playWhenCompatible = ref(false)
+let requestedPlayback = false
+let compatibilityPosition: number | undefined
 
 const unavailableTitle = computed(() => invalidEpisode.value ? '找不到这一集' : '没有可播放的文件')
 const unavailableMessage = computed(() => {
@@ -223,7 +243,7 @@ function currentPositionInput() {
 }
 
 function reportProgress(force = false) {
-  if (!signedIn.value) return
+  if (!signedIn.value || (compatibilityStatus.value && !usingCompatible.value)) return
   const input = currentPositionInput()
   if (!input) return
   // Skip redundant writes while paused at the same spot.
@@ -252,21 +272,67 @@ function applyResumePoint() {
   resumeTimer = setTimeout(() => { resumeNotice.value = '' }, 4000)
 }
 
+function requestCompatibility(checkOriginal: boolean, retry = false) {
+  const element = player.value
+  if (!element || !sourceUrl.value || compatibilityPending.value || usingCompatible.value
+    || (compatibilityStatus.value && !retry)) return
+  if (!retry) {
+    playWhenCompatible.value = requestedPlayback || !element.paused
+    compatibilityPosition = Number.isFinite(element.currentTime) ? element.currentTime : undefined
+  }
+  void prepareCompatibility(checkOriginal)
+  element.pause()
+  revealControls()
+}
+
+function onLoadedMetadata() {
+  const element = player.value
+  if (!element || element.readyState < 1) return
+  applyPlaybackRate()
+  syncTransport()
+  // A browser can accept the AAC track, report valid metadata and never raise
+  // a media error, while silently dropping a video track it cannot decode.
+  if (element.videoWidth === 0) {
+    if (usingCompatible.value) {
+      element.pause()
+      playbackError.value = '浏览器仍无法解码兼容版的视频画面，可下载原文件用本地播放器观看。'
+    } else {
+      requestCompatibility(false)
+    }
+    return
+  }
+  playbackError.value = ''
+  if (usingCompatible.value && compatibilityPosition && compatibilityPosition < element.duration - 1) {
+    element.currentTime = compatibilityPosition
+    resumeApplied.value = true
+  }
+  compatibilityPosition = undefined
+  applyResumePoint()
+  showTitleCard()
+}
+
 function reportPlaybackError() {
-  if (player.value?.error?.code === 2) {
+  const code = player.value?.error?.code
+  if (code === 2) {
     playbackError.value = '视频读取中断。请检查局域网连接，或尝试下载原文件。'
-  } else if (player.value?.error?.code === 3 || player.value?.error?.code === 4) {
-    playbackError.value = '浏览器无法解码或播放此视频。请下载原文件后用本地播放器打开。'
+  } else if (code === 3 || code === 4) {
+    playbackError.value = '浏览器无法解码或播放此视频。可下载原文件用本地播放器打开。'
+    if (!usingCompatible.value) requestCompatibility(code === 4)
   } else {
     playbackError.value = '视频未能播放。可重新载入视频，或下载原文件观看。'
   }
 }
 
 function reloadVideo() {
-  if (!player.value) return
+  if (!player.value || compatibilityPending.value) return
+  const previous = playbackUrl.value
+  resetCompatibility()
   playbackError.value = ''
-  player.value.load()
-  player.value.focus()
+  compatibilityPosition = undefined
+  playWhenCompatible.value = false
+  requestedPlayback = false
+  if (previous === playbackUrl.value) player.value.load()
+  player.value.focus({ preventScroll: true })
 }
 
 const seekStep = 5
@@ -357,11 +423,51 @@ function showZoneHintOnce() {
   }, 3000)
 }
 
+function playVideo(element: HTMLVideoElement) {
+  requestedPlayback = true
+  const url = playbackUrl.value
+  const key = videoKey.value
+  void element.play().catch((error: unknown) => {
+    if (element !== player.value || url !== playbackUrl.value || key !== videoKey.value) return
+    if (error instanceof DOMException && error.name === 'NotAllowedError') {
+      requestedPlayback = false
+      showPlayerNotice('浏览器限制了自动播放，请点击播放继续', 'warning')
+    }
+  })
+}
+
+function onPlay() {
+  requestedPlayback = true
+  if (compatibilityPending.value) {
+    playWhenCompatible.value = true
+    player.value?.pause()
+    return
+  }
+  cancelEndedCountdown()
+  syncTransport()
+  revealControls()
+  showZoneHintOnce()
+}
+
+function onPause() {
+  if (!compatibilityPending.value && !player.value?.error) requestedPlayback = false
+  reportProgress(true)
+  syncTransport()
+  revealControls()
+}
+
 function togglePlay() {
-  const element = player.value
-  if (!element) return
-  if (element.paused) void element.play().catch(() => { /* the browser refused; the poster stays */ })
-  else element.pause()
+  if (compatibilityPending.value) {
+    playWhenCompatible.value = !playWhenCompatible.value
+  } else {
+    const element = player.value
+    if (!element || playbackError.value || compatibilityFailed.value) return
+    if (element.paused) playVideo(element)
+    else {
+      requestedPlayback = false
+      element.pause()
+    }
+  }
   revealControls()
 }
 
@@ -625,7 +731,8 @@ async function togglePictureInPicture() {
 // Keys are adopted only when a real, loadable video is present.
 function playerReady(): boolean {
   const element = player.value
-  return Boolean(element && Number.isFinite(element.duration) && element.duration > 0)
+  return Boolean(element && !playbackError.value && !compatibilityPending.value && !compatibilityFailed.value
+    && Number.isFinite(element.duration) && element.duration > 0)
 }
 
 function typingTarget(target: EventTarget | null): boolean {
@@ -696,6 +803,9 @@ function handlePlayerKey(event: KeyboardEvent) {
 }
 watch(videoKey, () => {
   playbackError.value = ''
+  requestedPlayback = false
+  playWhenCompatible.value = false
+  compatibilityPosition = undefined
   playerNotice.value = null
   resumeNotice.value = ''
   resumeApplied.value = false
@@ -714,19 +824,24 @@ watch(videoKey, () => {
   revealControls()
 })
 
-watch(videoKey, (key) => {
+watch(videoKey, () => {
   const intent = episodeAutoplay
   episodeAutoplay = null
   const element = player.value
   if (!intent || intent.episodeId !== activeEpisode.value?.id || !element) return
-  // The new src is now on the existing video element, which retains permission
-  // from the viewer starting playback. Let play() wait for the media to load.
-  void element.play().catch((error: unknown) => {
-    if (element !== player.value || key !== videoKey.value) return
-    if (error instanceof DOMException && error.name === 'NotAllowedError') {
-      showPlayerNotice('浏览器限制了自动播放，请点击播放继续', 'warning')
-    }
-  })
+  // The existing video element retains permission from the viewer starting playback.
+  playVideo(element)
+}, { flush: 'post' })
+
+watch(usingCompatible, (ready) => {
+  if (!ready || !player.value) return
+  playbackError.value = ''
+  playing.value = false
+  duration.value = progress.value = bufferedTo.value = 0
+  canCapture.value = false
+  if (playWhenCompatible.value) playVideo(player.value)
+  playWhenCompatible.value = false
+  revealControls()
 }, { flush: 'post' })
 
 function initTransport(element: HTMLVideoElement) {
@@ -737,10 +852,7 @@ function initTransport(element: HTMLVideoElement) {
   syncTransport()
   // Preload can complete or fail before the SSR video is hydrated.
   if (element.error) reportPlaybackError()
-  else if (playerReady()) {
-    applyResumePoint()
-    showTitleCard()
-  }
+  else if (element.readyState >= 1) onLoadedMetadata()
 }
 
 watch(player, (element) => {
@@ -841,23 +953,23 @@ function flushProgress() {
           <video
             :key="titleId"
             ref="player"
-            :src="sourceUrl"
+            :src="playbackUrl"
             :aria-label="activeEpisode ? `播放${detail.title}第 ${activeEpisode.season} 季第 ${activeEpisode.episode} 集` : `播放${detail.title}`"
             tabindex="0"
             playsinline
             preload="metadata"
             @error="reportPlaybackError"
-            @loadedmetadata="playbackError = ''; applyResumePoint(); applyPlaybackRate(); syncTransport(); showTitleCard()"
+            @loadedmetadata="onLoadedMetadata"
             @loadeddata="syncTransport"
-            @canplay="syncTransport(); showTitleCard()"
+            @canplay="syncTransport(); !compatibilityPending && !compatibilityFailed && showTitleCard()"
             @progress="syncTransport"
             @timeupdate="scheduleReport(); syncTransport()"
             @durationchange="syncTransport"
             @volumechange="syncVolume"
             @enterpictureinpicture="pipActive = true"
             @leavepictureinpicture="pipActive = false"
-            @play="cancelEndedCountdown(); syncTransport(); revealControls(); showZoneHintOnce()"
-            @pause="reportProgress(true); syncTransport(); revealControls()"
+            @play="onPlay"
+            @pause="onPause"
             @ended="onEnded"
             @click="onVideoClick"
             @dblclick="onVideoDoubleClick"
@@ -875,7 +987,7 @@ function flushProgress() {
               :max="duration"
               step="any"
               :value="progress"
-              :disabled="!duration"
+              :disabled="!duration || compatibilityPending || compatibilityFailed || Boolean(playbackError)"
               :style="{ '--played': trackPercent(progress), '--buffered': trackPercent(bufferedTo) }"
               aria-label="播放进度"
               :aria-valuetext="`${clockTime(progress)} / ${clockTime(duration)}`"
@@ -890,8 +1002,9 @@ function flushProgress() {
               <div class="watch-transport-group">
                 <button
                   class="watch-transport-button watch-play-button" type="button"
-                  :aria-label="playing ? '暂停' : '播放'" :title="playing ? '暂停' : '播放'"
-                  :disabled="Boolean(playbackError)" data-test="player-play" @click="togglePlay"
+                  :aria-label="compatibilityPending ? (playWhenCompatible ? '取消就绪后播放' : '兼容版就绪后播放') : (playing ? '暂停' : '播放')"
+                  :title="compatibilityPending ? '兼容版就绪后播放' : (playing ? '暂停' : '播放')"
+                  :disabled="!compatibilityPending && (Boolean(playbackError) || compatibilityFailed)" data-test="player-play" @click="togglePlay"
                 >
                   <PublicIcon :name="playing ? 'pause' : 'play'" />
                 </button>
@@ -977,7 +1090,7 @@ function flushProgress() {
           </div>
 
           <button
-            v-if="!playing && !swipePreviewing && !playbackError && !endedCountdown"
+            v-if="!playing && !swipePreviewing && !playbackError && !endedCountdown && !compatibilityPending && !compatibilityFailed"
             type="button" class="watch-paused-mark" aria-label="继续播放" data-test="paused-mark" @click="togglePlay"
           >
             <svg viewBox="0 0 84 80" aria-hidden="true" focusable="false">
@@ -1013,7 +1126,22 @@ function flushProgress() {
             <span>{{ playerNotice.text }}</span>
           </p>
           <p v-else-if="resumeNotice" class="watch-seek" role="status" data-test="resume-notice">{{ resumeNotice }}</p>
-          <p v-if="isFullscreen && playbackError" class="watch-stage-error" role="status">{{ playbackError }}</p>
+          <p v-if="isFullscreen && playbackError && !compatibilityPending && !compatibilityFailed" class="watch-stage-error" role="status">{{ playbackError }}</p>
+
+          <div v-if="compatibilityPending || compatibilityFailed" class="watch-compatibility" data-test="compatibility-status">
+            <p role="status">{{ compatibilityMessage }}</p>
+            <progress
+              v-if="compatibilityPending" max="100" :value="compatibilityStatus?.percent"
+              aria-label="兼容版生成进度"
+            />
+            <div class="watch-compatibility-actions">
+              <button v-if="compatibilityPending" class="btn" type="button" data-test="compatibility-play" @click="togglePlay">
+                {{ playWhenCompatible ? '就绪后将自动播放（点此取消）' : '就绪后播放' }}
+              </button>
+              <button v-else class="btn" type="button" @click="requestCompatibility(true, true)">重试兼容版</button>
+              <a v-if="isFullscreen" :href="downloadUrl" class="btn" download>下载原文件</a>
+            </div>
+          </div>
 
           <!-- A finished episode offers the next one instead of silently stopping. -->
           <div v-if="endedCountdown > 0 && nextEpisode" class="watch-next-card" role="status" data-test="next-up">
@@ -1034,15 +1162,18 @@ function flushProgress() {
         </div>
         <div class="watch-controls">
           <div class="watch-note" role="status">
-            <template v-if="playbackError">
+            <span v-if="compatibilityPending">兼容版会在后台生成，不会修改原文件。</span>
+            <span v-else-if="compatibilityFailed">原文件仍可下载，用本地播放器观看。</span>
+            <template v-else-if="playbackError">
               <PublicIcon name="warning" class="watch-warning" />
               <span>{{ playbackError }}</span>
             </template>
-            <span v-else>无法在网页中播放时，可下载原文件观看。</span>
+            <span v-else-if="usingCompatible">当前使用兼容版播放，下载的仍是原文件。</span>
+            <span v-else>也可以下载原文件，用本地播放器观看。</span>
             <span class="watch-keys">键盘 <kbd>←</kbd> <kbd>→</kbd> 快退或快进 {{ seekStep }} 秒</span>
           </div>
           <div class="watch-actions">
-            <button v-if="playbackError" type="button" class="btn watch-action" @click="reloadVideo">重新载入</button>
+            <button v-if="!compatibilityPending && (playbackError || compatibilityFailed)" type="button" class="btn watch-action" @click="reloadVideo">重新载入</button>
 
             <a v-if="detail.kind === 'series' && detail.episodes.length" href="#watch-episodes" class="btn watch-action">选集</a>
             <a :href="downloadUrl" class="btn watch-action" download>
@@ -1276,6 +1407,28 @@ function flushProgress() {
 .watch-settings-volume input { min-inline-size: 0; flex: 1; accent-color: var(--player-accent); }
 .watch-settings-fit { inline-size: 100%; padding: 0.4rem; border-radius: var(--radius-sm); text-align: start; }
 .watch-settings-fit:hover { background: rgb(255 255 255 / 0.12); }
+
+.watch-compatibility {
+  position: absolute;
+  z-index: 7;
+  inset-inline-start: 50%;
+  inset-block-start: 50%;
+  translate: -50% -50%;
+  display: grid;
+  gap: 0.55rem;
+  inline-size: min(25rem, calc(100% - 1.5rem));
+  padding: 0.7rem 0.85rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: var(--radius-md);
+  background: rgb(0 0 0 / 0.87);
+  color: #fff;
+  font-size: 0.86rem;
+  text-align: center;
+}
+.watch-compatibility p { margin: 0; }
+.watch-compatibility progress { inline-size: 100%; block-size: 0.45rem; accent-color: var(--accent); }
+.watch-compatibility-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35rem; }
+.watch-compatibility-actions .btn { min-block-size: 32px; padding: 0.25rem 0.6rem; font-size: 0.78rem; }
 
 /* The end-of-episode card: an offer to keep watching, with a real countdown. */
 .watch-next-card {

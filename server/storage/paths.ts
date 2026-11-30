@@ -110,7 +110,7 @@ export async function inspectMediaFile(root: MediaRoot, relativePath: string): P
   return fileStamp(info)
 }
 
-export async function openMediaFile(root: MediaRoot, relativePath: string): Promise<{ file: FileHandle; stamp: Stamp }> {
+export async function openMediaFile(root: MediaRoot, relativePath: string): Promise<{ file: FileHandle; stamp: Stamp; path: string }> {
   const parts = relativeSegments(relativePath)
   const before = await checkedPath(root, parts, false)
   const file = await open(before.path, 'r')
@@ -121,7 +121,7 @@ export async function openMediaFile(root: MediaRoot, relativePath: string): Prom
       || pathKey(before.path) !== pathKey(after.path) || !sameStamp(fileStamp(after.info), fileStamp(info))) {
       throw new LibraryError(404, missingFile)
     }
-    return { file, stamp: fileStamp(info) }
+    return { file, stamp: fileStamp(info), path: after.path }
   } catch (error) {
     await file.close().catch(() => {})
     throw error

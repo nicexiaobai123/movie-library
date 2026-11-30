@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 export interface LibraryConfigInput {
   dbPath?: unknown
   mediaRoot?: unknown
@@ -6,6 +8,9 @@ export interface LibraryConfigInput {
   maxUploadBytes?: unknown
   allowedOrigins?: unknown
   secureCookies?: unknown
+  compatibilityEnabled?: unknown
+  ffmpegPath?: unknown
+  ffprobePath?: unknown
 }
 
 export interface LibraryConfig {
@@ -16,6 +21,9 @@ export interface LibraryConfig {
   maxUploadBytes: number
   allowedOrigins: string[]
   secureCookies: boolean
+  compatibilityEnabled: boolean
+  ffmpegPath: string
+  ffprobePath: string
 }
 
 function integer(value: unknown, name: string, minimum: number, maximum: number, fallback: number): number {
@@ -25,6 +33,19 @@ function integer(value: unknown, name: string, minimum: number, maximum: number,
     throw new Error(`Invalid setting ${name}: expected an integer in ${minimum}..${maximum}`)
   }
   return number
+}
+
+function booleanSetting(value: unknown, name: string, fallback: boolean): boolean {
+  if (value === undefined || value === '') return fallback
+  if (value === true || value === 'true') return true
+  if (value === false || value === 'false') return false
+  throw new Error(`Invalid setting ${name}: expected true or false`)
+}
+
+function executable(value: unknown, fallback: string): string {
+  if (typeof value !== 'string' || !value.trim()) return fallback
+  // A bare executable is resolved by PATH; a configured path is absolute before spawn.
+  return /[\\/:]/.test(value) ? resolve(value) : value
 }
 
 export function libraryConfig(input: LibraryConfigInput): LibraryConfig {
@@ -51,5 +72,8 @@ export function libraryConfig(input: LibraryConfigInput): LibraryConfig {
     maxUploadBytes: integer(input.maxUploadBytes, 'NUXT_LIBRARY_MAX_UPLOAD_BYTES', 16, Number.MAX_SAFE_INTEGER, 32 * 1024 ** 3),
     allowedOrigins,
     secureCookies: input.secureCookies === true || input.secureCookies === 'true',
+    compatibilityEnabled: booleanSetting(input.compatibilityEnabled, 'NUXT_LIBRARY_COMPATIBILITY_ENABLED', true),
+    ffmpegPath: executable(input.ffmpegPath, 'ffmpeg'),
+    ffprobePath: executable(input.ffprobePath, 'ffprobe'),
   }
 }

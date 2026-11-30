@@ -28,7 +28,9 @@ async function stream(event: H3Event, file: FileHandle, range?: { start: number;
   }
 }
 
-type VideoOpener = (id: string) => Promise<{ file: FileHandle; size: number; mtime: number; name: string }>
+type VideoOpener = (id: string) => Promise<{
+  file: FileHandle; size: number; mtime: number; name: string; etagKey?: string; release?: () => void
+}>
 
 export async function sendVideo(event: H3Event, runtime: LibraryRuntime, attachment: boolean, open: VideoOpener = id => runtime.catalog.video(id)): Promise<void> {
   checkReadMethod(event)
@@ -37,7 +39,7 @@ export async function sendVideo(event: H3Event, runtime: LibraryRuntime, attachm
   let ownsFile = true
   try {
     // The file's own mtime and size identify the version; there is no separate column.
-    const etag = `"${id}-${video.mtime}-${video.size}"`
+    const etag = `"${id}-${video.etagKey ? `${video.etagKey}-` : ''}${video.mtime}-${video.size}"`
     const modified = new Date(video.mtime).toUTCString()
     setHeader(event, 'Accept-Ranges', 'bytes')
     setHeader(event, 'Cache-Control', 'private, no-cache')
@@ -69,7 +71,11 @@ export async function sendVideo(event: H3Event, runtime: LibraryRuntime, attachm
     ownsFile = false
     await stream(event, video.file, range)
   } finally {
-    if (ownsFile) await video.file.close()
+    try {
+      if (ownsFile) await video.file.close()
+    } finally {
+      video.release?.()
+    }
   }
 }
 
