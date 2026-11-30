@@ -83,7 +83,6 @@ function cleanName(value: string): string {
   // A trailing language note is release detail, not a title: `... ，中文字幕`.
   text = text.replace(/[\s,，。·]*(?:中文字幕|中文字慕|中字|無字幕|无字幕|原版无中文|繁體中文|繁体中文|简繁双语|内嵌字幕|外挂字幕)$/u, ' ')
   // A trailing bracket tag is a release detail (`[1080p]`, `(2019)`).
-  const year = text.match(/[(（]\s*((?:18|19|20|21|22)\d{2})\s*[)）]\s*$/u)?.[1] ?? null
   text = text.replace(/\s*[[(（][^\])）]*[\])）]\s*$/u, ' ')
   text = text.replace(/[._]+/g, ' ').replace(/\s+/g, ' ')
   text = text.replace(/^[\s._-]+|[\s._-]+$/g, '')

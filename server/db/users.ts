@@ -53,7 +53,6 @@ export function userStore(db: DatabaseSync) {
     addFavorite: db.prepare(`INSERT INTO favorites (user_id, title_id, created_at) VALUES (?, ?, ?)
       ON CONFLICT (user_id, title_id) DO NOTHING`),
     removeFavorite: db.prepare('DELETE FROM favorites WHERE user_id = ? AND title_id = ?'),
-    favoriteIds: db.prepare('SELECT title_id FROM favorites WHERE user_id = ? ORDER BY created_at DESC'),
     hasFavorite: db.prepare('SELECT 1 AS hit FROM favorites WHERE user_id = ? AND title_id = ?'),
     catalog: db.prepare(`SELECT t.id, t.kind, t.title, t.year, t.poster_path, t.cast_members, t.created_at
       FROM favorites f JOIN titles t ON t.id = f.title_id
@@ -66,7 +65,6 @@ export function userStore(db: DatabaseSync) {
       ON CONFLICT (user_id, title_id, episode_id) DO UPDATE SET
         position = excluded.position, duration = excluded.duration, updated_at = excluded.updated_at`),
     clearProgress: db.prepare('DELETE FROM playback_progress WHERE user_id = ? AND title_id = ? AND episode_id = ?'),
-    clearTitleProgress: db.prepare('DELETE FROM playback_progress WHERE user_id = ? AND title_id = ?'),
     // Only rows whose title still has a playable file are worth resuming.
     recentProgress: db.prepare(`SELECT p.title_id, p.episode_id, p.position, p.duration, p.updated_at,
         t.title, t.kind, t.poster_path, t.year, t.created_at, t.cast_members,
@@ -112,7 +110,6 @@ export function userStore(db: DatabaseSync) {
       sql.removeFavorite.run(userId, titleId)
     },
     hasFavorite: (userId: string, titleId: string) => Boolean(sql.hasFavorite.get(userId, titleId)),
-    favoriteIds: (userId: string) => (sql.favoriteIds.all(userId) as unknown as { title_id: string }[]).map(row => row.title_id),
     favorites: (userId: string): LibraryCard[] =>
       (sql.catalog.all(userId) as unknown as Parameters<typeof cardOf>[0][]).map(row => ({
         ...cardOf(row),
@@ -125,7 +122,6 @@ export function userStore(db: DatabaseSync) {
     clearProgress: (userId: string, titleId: string, episodeId: string) => {
       sql.clearProgress.run(userId, titleId, episodeId)
     },
-    clearTitleProgress: (userId: string, titleId: string) => { sql.clearTitleProgress.run(userId, titleId) },
     recentProgress: (userId: string, limit: number): ProgressRow[] => sql.recentProgress.all(userId, limit) as unknown as ProgressRow[],
     cardOf,
   }

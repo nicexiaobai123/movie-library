@@ -49,12 +49,6 @@ export function adminErrorStatus(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined
 }
 
-export function adminErrorCode(error: unknown): string | undefined {
-  const { body, data } = errorDetails(error)
-  const code = data?.code ?? body?.code
-  return typeof code === 'string' ? code : undefined
-}
-
 export function adminErrorMessage(error: unknown, fallback: string): string {
   const { outer, body, data } = errorDetails(error)
   const candidates = [data?.message, body?.message, data?.statusMessage, body?.statusMessage, outer?.statusMessage]

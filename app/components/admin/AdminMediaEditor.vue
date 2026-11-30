@@ -17,7 +17,6 @@ const emit = defineEmits<{
 }>()
 
 const api = useAdminApi()
-const form = ref<HTMLFormElement | null>(null)
 const heading = ref<HTMLElement | null>(null)
 const posterInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
@@ -50,13 +49,11 @@ const draft = reactive<{
 
 // The title record carries the description, cover and runtime, so it is loaded once
 // for the row being edited rather than being repeated on every list row.
-const titleRecord = ref<{ description: string; posterPath: string | null; runtime: number | null } | null>(null)
 onMounted(async () => {
   try {
     const library = await api.library()
     const title = props.item.titleId ? library.titles.find(candidate => candidate.id === props.item.titleId) : null
     if (title) {
-      titleRecord.value = { description: title.description, posterPath: title.posterPath, runtime: title.runtime }
       draft.description = title.description
       draft.posterPath = title.posterPath ?? ''
       draft.runtime = title.runtime ?? ''
@@ -170,7 +167,7 @@ async function save() {
         <button class="btn" type="button" :disabled="saving" data-test="admin-media-close" @click="emit('cancel')">关闭</button>
       </header>
 
-      <form ref="form" @submit.prevent="save">
+      <form @submit.prevent="save">
         <div class="editor-fields">
           <div class="editor-row">
             <label class="editor-field">

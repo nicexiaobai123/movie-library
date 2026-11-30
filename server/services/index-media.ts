@@ -1,4 +1,4 @@
-import type { LibraryStore, MediaRecord } from '../db/library.ts'
+import type { LibraryStore } from '../db/library.ts'
 import { recognize, titleIdentity } from '../domain/recognition.ts'
 import { pathKey } from '../storage/paths.ts'
 import type { FoundFile } from '../storage/paths.ts'
@@ -77,5 +77,3 @@ export function pruneOrphans(store: LibraryStore): number {
   }
   return removed
 }
-
-export type IndexedMedia = MediaRecord

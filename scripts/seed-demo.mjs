@@ -1,18 +1,14 @@
 // Builds a self-contained demo library so the interface can be reviewed with
 // realistic content. It never touches the real database or media folder:
 // everything lands under .demo/ and is served by a separate port.
-import { createHash } from 'node:crypto'
-import { mkdir, writeFile, copyFile, cp, rm, stat } from 'node:fs/promises'
+import { mkdir, copyFile, cp, rm, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
 
 const root = '.demo'
 const media = join(root, 'media')
 const dbPath = join(root, 'library.sqlite')
-// Images are cached outside the demo root so a rebuild never needs the network
-// again, and a flaky download only costs a retry on the missing files.
+// Images are cached outside the demo root so reseeding can run offline.
 const cache = '.demo-assets'
 
 // Stills are cinematic, royalty-free photographs. Posters are composed locally from
@@ -21,43 +17,21 @@ const cache = '.demo-assets'
 // Content lives in its own module so titles and artwork stay in sync.
 import { films } from './demo-content.mjs'
 
-async function download(url, target) {
-  let lastError
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
-      if (!response.ok) throw new Error(`${response.status} ${url}`)
-      const buffer = Buffer.from(await response.arrayBuffer())
-      if (buffer.length < 1024) throw new Error(`too small: ${buffer.length}B`)
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, buffer)
-      return buffer.length
-    } catch (error) {
-      lastError = error
-      await new Promise(resolve => setTimeout(resolve, 600 * attempt))
-    }
-  }
-  throw lastError
-}
-
-// Cached files are copied into the demo media root. Passing no URL means the
-// asset must already be cached, keeping the reseed fully offline.
-async function cacheImage(url, name) {
+// Cached files are copied into the demo media root; missing files are reported
+// to the caller without accessing the network.
+async function cacheImage(name) {
   const cached = join(cache, name)
   try {
     return { file: cached, bytes: (await stat(cached)).size }
-  } catch { /* not cached yet */ }
-  if (!url) throw new Error(`not cached: ${name}`)
-  const bytes = await download(url, cached)
-  return { file: cached, bytes }
+  } catch {
+    throw new Error(`not cached: ${name}`)
+  }
 }
 
 await rm(root, { recursive: true, force: true })
 await mkdir(media, { recursive: true })
 await mkdir(join(media, 'posters'), { recursive: true })
-// Locally composed posters live beside the media so a reseed keeps them.
-await rm(join(media, 'posters'), { recursive: true, force: true })
-await mkdir(join(media, 'posters'), { recursive: true })
+// Copy locally composed posters from the cache when available.
 await cp(join(cache, 'posters'), join(media, 'posters'), { recursive: true, force: true }).catch(() => {})
 
 // A 2 MiB stand-in video keeps every play button functional without shipping a film.
@@ -71,7 +45,7 @@ for (const [index, film] of films.entries()) {
   try {
     // `still` names a cached photograph (still-01.jpg …); the demo runs offline
     // from here, so a missing cache entry simply leaves the backdrop unset.
-    const still = await cacheImage(null, `${film.still}.jpg`)
+    const still = await cacheImage(`${film.still}.jpg`)
     await mkdir(dirname(join(media, backdropFile)), { recursive: true })
     await copyFile(still.file, join(media, backdropFile))
     backdropPath = backdropFile
@@ -101,7 +75,6 @@ const { libraryStore } = await import('../server/db/library.ts')
 const db = openDatabase(dbPath)
 const store = libraryStore(db)
 
-const now = Date.now()
 store.transact(() => {
   for (const [index, { film, files }] of videos.entries()) {
     const titleId = store.createTitle(film.kind, {
@@ -122,7 +95,6 @@ store.transact(() => {
       const episodeId = film.kind === 'series'
         ? store.createEpisode(titleId, 1, file.episode, null)
         : null
-      const id = randomUUID()
       store.createFile({
         relative_path: file.relative,
         path_key: file.relative.toLowerCase(),
@@ -136,11 +108,9 @@ store.transact(() => {
         title_id: titleId,
         episode_id: episodeId,
       })
-      void id
     }
   }
 })
 const count = db.prepare('SELECT COUNT(*) AS n FROM titles').get().n
 console.log(`demo library ready: ${count} titles, ${videos.length} videos`)
 db.close()
-void createHash

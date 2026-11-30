@@ -5,7 +5,7 @@ import type { LibraryRuntime } from '../services/runtime.ts'
 import type { UserRecord } from '../db/users.ts'
 import type { UploadInput } from '../storage/uploads.ts'
 import { errorCode, LibraryError } from '../domain/errors.ts'
-import { requireAdmin, requireSameOrigin, requireUser, currentUser } from './access.ts'
+import { requireAdmin, requireSameOrigin, currentUser } from './access.ts'
 
 const statusText: Record<LibraryError['status'], string> = {
   400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',

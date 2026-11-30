@@ -51,7 +51,6 @@ const { data, status } = await useFetch<BrowseResult>('/api/library/browse', {
 const result = computed(() => data.value)
 const pages = computed(() => Math.max(1, Math.ceil((result.value?.total ?? 0) / (result.value?.pageSize ?? 24))))
 
-const sheetOpen = ref(false)
 const activeCount = computed(() => (filters.value.actor ? 1 : 0))
 
 function goToPage(next: number) {

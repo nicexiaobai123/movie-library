@@ -57,7 +57,6 @@ export async function runtimeFixture(t, options = {}) {
   const logs = []
   const env = {
     ...process.env,
-    ...options.env,
     NITRO_HOST: host, NITRO_PORT: String(port),
     NUXT_LIBRARY_DB_PATH: db, NUXT_LIBRARY_MEDIA_ROOT: media,
     NUXT_LIBRARY_SCAN_INTERVAL_MS: String(options.interval ?? 0), NUXT_LIBRARY_STABLE_MS: String(options.stable ?? 100),
@@ -131,11 +130,7 @@ export async function runtimeFixture(t, options = {}) {
     await copyFile(source, path)
     return path
   }
-  return {
-    root, media, db, base, port, username, password, login, scan, stage, request, logs, cookie: () => cookie,
-    // Scripts outside node:test close the fixture themselves; tests use t.after.
-    shutdown: () => stopService(),
-  }
+  return { root, media, db, base, port, username, password, login, scan, stage, request, logs, cookie: () => cookie }
 }
 
 // Visitor accounts live in their own cookie, so tests keep that separately from

@@ -46,12 +46,6 @@ export function currentUser(event: H3Event, runtime: LibraryRuntime): UserRecord
   return runtime.userAuth.session(userToken(event))
 }
 
-export function requireUser(event: H3Event, runtime: LibraryRuntime): UserRecord {
-  const user = currentUser(event, runtime)
-  if (!user) throw new LibraryError(401, '请先登录。')
-  return user
-}
-
 export function requestOrigin(event: H3Event): string | null {
   const host = getHeader(event, 'host')
   // Do not trust forwarded host/protocol on a directly exposed LAN listener.

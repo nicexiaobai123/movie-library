@@ -168,14 +168,9 @@ const available = computed(() => Boolean(playable.value?.available))
 .poster { border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-card); }
 .info-col { min-inline-size: 0; display: grid; align-content: start; gap: 0.85rem; padding-block-start: 0.4rem; }
 .detail-title { margin: 0; font-size: clamp(1.9rem, 4vw, 3.2rem); font-weight: 700; letter-spacing: -0.025em; line-height: 1.05; text-wrap: balance; }
-.detail-original { margin: 0; color: var(--text-secondary); font-size: 0.92rem; letter-spacing: 0.02em; }
 .detail-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
 .badge { padding: 0.15rem 0.55rem; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-secondary); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
-.badge--score { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .badge--muted { color: var(--text-muted); }
-.detail-genres { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.genre-chip { padding: 0.2rem 0.7rem; border-radius: var(--radius-pill); background: rgb(255 255 255 / 0.07); color: var(--text-secondary); font-size: 0.78rem; text-decoration: none; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
-.genre-chip:hover { background: var(--accent-soft); color: var(--accent); }
 .detail-overview { max-inline-size: 60ch; margin: 0.2rem 0 0; color: var(--text-secondary); font-size: 0.95rem; line-height: 1.85; text-wrap: pretty; }
 .detail-overview--empty { color: var(--text-muted); }
 .detail-cast-link { color: var(--text-secondary); text-decoration: none; }

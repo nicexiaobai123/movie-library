@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { adminErrorMessage, adminErrorStatus } from '~/composables/useAdminApi'
+import { adminErrorMessage } from '~/composables/useAdminApi'
 import { useUserSession } from '~/composables/useUser'
 
 useSeoMeta({ title: '我的账户 · 夜灯', robots: 'noindex, nofollow' })

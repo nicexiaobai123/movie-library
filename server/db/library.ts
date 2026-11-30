@@ -64,8 +64,6 @@ export function parseList(value: string | null | undefined): string[] {
   }
 }
 
-export const serializeList = (value: string[]) => JSON.stringify(value)
-
 const hasFiles = `EXISTS (SELECT 1 FROM media_files m WHERE m.title_id = t.id AND m.available = 1)`
 
 const posterUrl = (id: string) => `/api/posters/${id}`
@@ -86,7 +84,6 @@ export function libraryStore(db: DatabaseSync) {
     addTitle: db.prepare(`INSERT INTO titles (id, kind, title, year, description, poster_path, identity_key, created_at, cast_members)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     editTitle: db.prepare(`UPDATE titles SET title = ?, year = ?, description = ?, poster_path = ?, cast_members = ? WHERE id = ?`),
-    setKind: db.prepare('UPDATE titles SET kind = ?, identity_key = ? WHERE id = ?'),
     setRuntime: db.prepare('UPDATE titles SET runtime = ? WHERE id = ?'),
     deleteTitle: db.prepare('DELETE FROM titles WHERE id = ?'),
     episode: db.prepare('SELECT * FROM episodes WHERE id = ?'),
@@ -96,7 +93,6 @@ export function libraryStore(db: DatabaseSync) {
       FROM episodes e JOIN media_files m ON m.episode_id = e.id
       WHERE e.title_id = ? ORDER BY e.season, e.episode`),
     movie: db.prepare("SELECT * FROM media_files WHERE title_id = ? AND episode_id IS NULL"),
-    episodeFile: db.prepare('SELECT * FROM media_files WHERE episode_id = ?'),
     allFiles: db.prepare('SELECT * FROM media_files'),
     adminFiles: db.prepare(`${adminFileSelect} ORDER BY m.added_at DESC, m.rowid DESC`),
     adminFile: db.prepare(`${adminFileSelect} WHERE m.id = ?`),
@@ -192,8 +188,6 @@ export function libraryStore(db: DatabaseSync) {
     actors,
     browse,
     home,
-    card,
-    runtimeOf,
     detail(id: string): TitleDetail | null {
       const row = sql.title.get(id) as unknown as TitleRecord | undefined
       if (!row) return null
@@ -239,11 +233,6 @@ export function libraryStore(db: DatabaseSync) {
       sql.setRuntime.run(minutes, titleId)
     },
     deleteTitle: (id: string) => { sql.deleteTitle.run(id) },
-    // Re-classifying a title keeps its files: the identity is rebuilt so two titles
-    // that become the same kind and name can still be told apart.
-    setKind(id: string, kind: LibraryKind, identityKey: string | null) {
-      sql.setKind.run(kind, identityKey, id)
-    },
     episode: (id: string) => sql.episode.get(id) as unknown as EpisodeRecord | undefined,
     episodesOf: (titleId: string) =>
       (db.prepare('SELECT * FROM episodes WHERE title_id = ? ORDER BY season, episode').all(titleId) as unknown as EpisodeRecord[]),

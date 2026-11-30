@@ -1,12 +1,11 @@
-// Covers the two batch-1 fixes: a backdrop can be assigned from the admin editor,
-// and search results page instead of silently truncating at 24.
+// Search results must paginate rather than silently truncate at 24.
 import assert from 'node:assert/strict'
 import { copyFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
-import { assertStatus, runtimeFixture, sample, waitFor } from './helpers/runtime.mjs'
+import { runtimeFixture, sample, waitFor } from './helpers/runtime.mjs'
 
-test('admin can set a backdrop and search pages through every result', { timeout: 240_000 }, async (t) => {
+test('search pages through every result and resets when the query changes', { timeout: 240_000 }, async (t) => {
   const fx = await runtimeFixture(t, { interval: 0, stable: 100 })
   const report = []
   // Thirty films sharing a word so one search spans two pages.
@@ -17,45 +16,12 @@ test('admin can set a backdrop and search pages through every result', { timeout
   try {
     await fx.login()
     await fx.scan()
-    await new Promise(resolve => setTimeout(resolve, 400))
-    await fx.scan()
-    await fx.scan()
     await waitFor(async () => {
       const items = (await (await fetch(`${fx.base}/api/library`)).json()).items
       return items.length >= names.length ? items : false
     }, 'indexed films did not appear', 30_000)
 
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' })
-    await page.goto(`${fx.base}/admin/login`, { waitUntil: 'networkidle' })
-    await page.locator('[data-test="admin-login-username"]').fill(fx.username)
-    await page.locator('[data-test="admin-login-password"]').fill(fx.password)
-    await Promise.all([
-      page.waitForURL(`${fx.base}/admin`),
-      page.locator('[data-test="admin-login-submit"]').click(),
-    ])
-    await page.locator('[data-test="admin-tab-files"]').click()
-    await page.locator('[data-test="admin-filter-all"]').click()
-    await page.locator('[data-test="admin-media-row"]').first().waitFor()
-    await page.locator('[data-test="admin-media-edit"]').first().click()
-
-    // The backdrop field must exist and be wired to the saved value.
-    const backdropInput = page.locator('[data-test="admin-media-backdrop-path"]')
-    assert.equal(await backdropInput.count(), 1, 'the editor must expose a backdrop path field')
-    await backdropInput.fill('背景/横版.jpg')
-    report.push('backdrop field present and filled')
-
-    const saveResponse = page.waitForResponse(r => r.url().includes('/api/admin/media/') && r.request().method() === 'PATCH')
-    await page.locator('[data-test="admin-media-save"]').click()
-    const saved = await saveResponse
-    report.push(`patch status: ${saved.status()}`)
-    assert.equal(saved.status(), 200)
-
-    // The value must survive a reload of the public catalog.
-    const titles = (await (await fetch(`${fx.base}/api/library/browse?pageSize=60`)).json()).items
-    const withBackdrop = titles.filter(item => item.backdropUrl)
-    report.push(`titles with a backdrop: ${withBackdrop.length}`)
-    assert.ok(withBackdrop.length >= 1, 'the saved backdrop must be exposed to the site')
-
     // Search paging: the summary counts every hit, and the pager reaches the last one.
     await page.goto(`${fx.base}/search?q=${encodeURIComponent('分页测试')}`, { waitUntil: 'networkidle' })
     await page.locator('.search-grid .card').first().waitFor()

@@ -116,13 +116,6 @@ export function parseBrowseQuery(input: Record<string, unknown>): BrowseQuery {
   }
 }
 
-// An actor name arrives from the URL, so it is length-limited and trimmed.
-export function parseActorName(input: unknown): string {
-  const result = z.string().trim().min(1).max(40).safeParse(input)
-  if (!result.success) throw new LibraryError(400, '演员名称无效。')
-  return result.data
-}
-
 export function parseCatalogQuery(input: unknown) {
   const result = z.object({ q: text(200).optional(), kind: slug.optional() }).safeParse(input)
   if (!result.success) throw new LibraryError(400, '搜索或分类参数无效。')

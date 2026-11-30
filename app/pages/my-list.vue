@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { LibraryCard } from '#shared/types/library'
 import MovieCard from '~/components/public/MovieCard.vue'
 import { useFavorites, useUserSession } from '~/composables/useUser'
 
@@ -7,7 +6,7 @@ useSeoMeta({ title: '我的收藏 · 夜灯', robots: 'noindex, nofollow' })
 
 const route = useRoute()
 const { signedIn } = await useUserSession()
-const { items, refresh, set } = await useFavorites()
+const { items, set } = await useFavorites()
 const pendingId = ref<string | null>(null)
 const errorMessage = ref('')
 
@@ -26,7 +25,6 @@ async function remove(id: string) {
 
 const signIn = computed(() => ({ path: '/user', query: { next: route.fullPath } }))
 const count = computed(() => items.value.length)
-void refresh
 </script>
 
 <template>

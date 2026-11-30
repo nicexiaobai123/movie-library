@@ -44,10 +44,5 @@ export function createProgress(users: UserStore, library: LibraryStore) {
       users.saveProgress(user.id, input.titleId, episodeId, Math.max(0, input.position), input.duration)
       return { cleared: false }
     },
-    clear(user: UserRecord, titleId: string) {
-      users.clearTitleProgress(user.id, titleId)
-    },
   }
 }
-
-export type Progress = ReturnType<typeof createProgress>

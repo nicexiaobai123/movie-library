@@ -104,6 +104,7 @@ function cancelEndedCountdown() {
 }
 
 function onEnded() {
+  cancelHoldGesture()
   requestedPlayback = false
   if (compatibilityStatus.value && !usingCompatible.value) return
   reportProgress(true)
@@ -194,7 +195,7 @@ const tabFocus = ref(false)
 // Resume bookkeeping: positions are written at most every few seconds, and the
 // stored value is applied once when this exact video first loads.
 const { signedIn } = await useUserSession()
-const { items: resumeItems, refresh: refreshResume } = await useContinueWatching()
+const { items: resumeItems } = await useContinueWatching()
 const resumePosition = computed(() => {
   const item = resumeItems.value.find(entry => entry.id === titleId.value
     && (entry.episodeId ?? null) === (activeEpisode.value?.id ?? null))
@@ -210,6 +211,8 @@ let reportTimer: ReturnType<typeof setTimeout> | undefined
 const playbackRates = [0.75, 1, 1.25, 1.5, 2] as const
 const rateStorageKey = 'night-library:playback-rate'
 const playbackRate = ref(1)
+// Long-press acceleration is temporary and never changes the saved preference.
+const holdSpeedActive = ref(false)
 const speedOpen = ref(false)
 const speedControl = ref<HTMLElement | null>(null)
 const speedButton = ref<HTMLButtonElement | null>(null)
@@ -271,13 +274,13 @@ function setPlaybackRate(value: string) {
   const rate = Number(value)
   if (!(playbackRates as readonly number[]).includes(rate)) return
   playbackRate.value = rate
-  if (player.value) player.value.playbackRate = rate
+  if (player.value && !holdSpeedActive.value) player.value.playbackRate = rate
   try { localStorage.setItem(rateStorageKey, String(rate)) } catch { /* private mode */ }
 }
 
 // A newly created <video> element starts at 1x, so the choice is re-applied.
 function applyPlaybackRate() {
-  if (player.value) player.value.playbackRate = playbackRate.value
+  if (player.value) player.value.playbackRate = holdSpeedActive.value ? 2 : playbackRate.value
 }
 
 function currentPositionInput() {
@@ -499,6 +502,7 @@ function onPlay() {
 }
 
 function onPause() {
+  cancelHoldGesture()
   if (!compatibilityPending.value && !player.value?.error) requestedPlayback = false
   reportProgress(true)
   syncTransport()
@@ -552,6 +556,7 @@ function cancelScrub() {
 const TAP_ZONE = 0.3
 const SWIPE_SPAN = 20
 const DOUBLE_TAP_MS = 280
+const HOLD_SPEED_MS = 500
 // The zone hint appears once per visit so the gesture is discoverable.
 const seekHintShown = ref(false)
 let seekHintSeen = false
@@ -579,6 +584,28 @@ function showTitleCard() {
 }
 
 const swipe = { active: false, startX: 0, startY: 0, base: 0, moved: false, pointerId: -1 }
+let holdSpeedTimer: ReturnType<typeof setTimeout> | undefined
+let holdSpeedElement: HTMLVideoElement | null = null
+
+function cancelHoldSpeedTimer() {
+  if (holdSpeedTimer !== undefined) clearTimeout(holdSpeedTimer)
+  holdSpeedTimer = undefined
+}
+
+function stopHoldSpeed() {
+  cancelHoldSpeedTimer()
+  if (holdSpeedElement) holdSpeedElement.playbackRate = playbackRate.value
+  holdSpeedElement = null
+  holdSpeedActive.value = false
+}
+
+// Invalidate the gesture as well as the speed when playback or fullscreen ends,
+// so a later pointerup cannot be mistaken for a tap on the next video.
+function cancelHoldGesture() {
+  if (holdSpeedTimer !== undefined || holdSpeedActive.value) swipe.active = false
+  stopHoldSpeed()
+}
+
 // While a swipe is in progress the overlay shows where the finger would land, so the
 // pending position is tracked separately from the element's real currentTime.
 const swipeOffset = ref(0)
@@ -617,6 +644,7 @@ function onStagePointerDown(event: PointerEvent) {
   const touchPicture = (touchUi.value || event.pointerType === 'touch' || event.pointerType === 'pen')
     && event.target === player.value
   if (!event.isPrimary) return
+  cancelHoldGesture()
   if (!touchPicture || !playerReady()) {
     cancelPendingSideTap()
     revealControls()
@@ -629,6 +657,23 @@ function onStagePointerDown(event: PointerEvent) {
   swipe.base = player.value?.currentTime ?? 0
   swipe.moved = false
   swipeOffset.value = 0
+
+  const element = player.value
+  const rect = stageRect()
+  const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen'
+  if (isTouch && isFullscreen.value && element && !element.paused && !element.ended
+    && rect && event.clientX >= rect.left + rect.width / 2) {
+    const pointerId = event.pointerId
+    holdSpeedTimer = setTimeout(() => {
+      holdSpeedTimer = undefined
+      if (!swipe.active || swipe.pointerId !== pointerId || swipe.moved || !isFullscreen.value
+        || player.value !== element || element.paused || element.ended || !playerReady()) return
+      cancelPendingSideTap()
+      holdSpeedElement = element
+      holdSpeedActive.value = true
+      element.playbackRate = 2
+    }, HOLD_SPEED_MS)
+  }
 }
 
 function onStagePointerMove(event: PointerEvent) {
@@ -636,8 +681,12 @@ function onStagePointerMove(event: PointerEvent) {
     if (!touchUi.value && event.pointerType === 'mouse') revealControls()
     return
   }
+  // Once the hold is active it owns the gesture until release; moving a finger
+  // must not turn the same gesture into a seek.
+  if (holdSpeedActive.value) return
   const dx = event.clientX - swipe.startX
   const dy = event.clientY - swipe.startY
+  if (Math.abs(dx) >= 12 || Math.abs(dy) >= 12) cancelHoldSpeedTimer()
   // A mostly-vertical drag is page scrolling, not scrubbing; give it back.
   if (!swipe.moved) {
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
@@ -662,9 +711,12 @@ function onStagePointerMove(event: PointerEvent) {
 
 function onStagePointerUp(event: PointerEvent) {
   if (!swipe.active || event.pointerId !== swipe.pointerId) return
+  const accelerated = holdSpeedActive.value
   swipe.active = false
+  stopHoldSpeed()
   const target = event.currentTarget as HTMLElement
   if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId)
+  if (accelerated) return
   const element = player.value
   if (!element) return
   if (swipe.moved) {
@@ -694,10 +746,18 @@ function onStagePointerUp(event: PointerEvent) {
 
 function onStagePointerCancel(event: PointerEvent) {
   if (event.pointerId !== swipe.pointerId) return
+  stopHoldSpeed()
   cancelPendingSideTap()
   swipe.active = false
   swipePreviewing.value = false
   swipeOffset.value = 0
+}
+
+function onStageLostPointerCapture(event: PointerEvent) {
+  if (event.pointerId === swipe.pointerId && (holdSpeedTimer !== undefined || holdSpeedActive.value)) {
+    cancelHoldGesture()
+    cancelPendingSideTap()
+  }
 }
 
 function onVideoClick(event: MouseEvent) {
@@ -814,6 +874,7 @@ function syncFullscreen() {
   isFullscreen.value = Boolean(stage.value) && (
     document.fullscreenElement === stage.value || expandedFallback.value
   )
+  if (!isFullscreen.value) cancelHoldGesture()
   revealControls()
 }
 
@@ -858,6 +919,7 @@ function handlePlayerKey(event: KeyboardEvent) {
   if (delta && seekBy(delta)) event.preventDefault()
 }
 watch(videoKey, () => {
+  cancelHoldGesture()
   playbackError.value = ''
   requestedPlayback = false
   playWhenCompatible.value = false
@@ -890,6 +952,8 @@ watch(videoKey, () => {
   playVideo(element)
 }, { flush: 'post' })
 
+watch(playbackUrl, () => { cancelHoldGesture() }, { flush: 'sync' })
+
 watch(usingCompatible, (ready) => {
   if (!ready || !player.value) return
   playbackError.value = ''
@@ -913,10 +977,12 @@ function initTransport(element: HTMLVideoElement) {
 }
 
 watch(player, (element) => {
+  if (holdSpeedElement && holdSpeedElement !== element) cancelHoldGesture()
   if (element) initTransport(element)
 }, { flush: 'post' })
 watch(stage, (element) => {
   if (!element) {
+    cancelHoldGesture()
     expandedFallback.value = false
     isFullscreen.value = false
   }
@@ -924,6 +990,7 @@ watch(stage, (element) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handlePlayerKey, true)
+  window.addEventListener('blur', cancelHoldGesture)
   document.addEventListener('pointerdown', onDocumentPointerDown)
   document.addEventListener('fullscreenchange', syncFullscreen)
   // Leaving mid-film should keep the position; `pagehide` fires on tab close too.
@@ -935,6 +1002,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handlePlayerKey, true)
+  window.removeEventListener('blur', cancelHoldGesture)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   window.removeEventListener('pagehide', flushProgress)
@@ -951,6 +1019,7 @@ onBeforeUnmount(() => {
 })
 
 function flushProgress() {
+  cancelHoldGesture()
   reportProgress(true)
 }
 
@@ -1008,6 +1077,7 @@ function flushProgress() {
           @pointermove="onStagePointerMove"
           @pointerup="onStagePointerUp"
           @pointercancel="onStagePointerCancel"
+          @lostpointercapture="onStageLostPointerCapture"
         >
           <video
             :key="titleId"
@@ -1197,6 +1267,10 @@ function flushProgress() {
             </span>
           </div>
 
+          <div v-if="holdSpeedActive" class="watch-hold-speed" role="status" data-test="hold-speed-indicator">
+            <PublicIcon name="fast-forward" />
+            <span>2× 加速播放中</span>
+          </div>
           <p v-if="playerNotice" class="watch-seek" role="status">
             <PublicIcon :name="playerNotice.icon" />
             <span>{{ playerNotice.text }}</span>
@@ -1585,6 +1659,27 @@ function flushProgress() {
 .watch-next-play { min-block-size: 34px; padding-inline: 0.8rem; background: var(--accent); color: var(--on-accent); font-size: 0.8rem; }
 .watch-next-cancel { min-block-size: 34px; padding-inline: 0.7rem; border-color: rgb(255 255 255 / 0.3); background: transparent; color: #fff; font-size: 0.8rem; }
 
+.watch-hold-speed {
+  position: absolute;
+  z-index: 6;
+  inset-block-start: max(1rem, env(safe-area-inset-top, 0px));
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.watch-hold-speed :deep(svg) { inline-size: 1rem; block-size: 1rem; color: var(--player-accent); }
+
 /* The pending seek position during a swipe, in the bottom-left corner above the
    transport bar, clear of the buttons that live on the same edge. */
 .watch-scrub-preview {
@@ -1742,7 +1837,6 @@ function flushProgress() {
 .watch-about-text { margin: .7rem 0 0; color: var(--text-secondary); font-size: .95rem; line-height: 1.85; text-wrap: pretty; }
 .watch-about-text--muted { color: var(--text-muted); }
 .watch-about-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; margin: 1rem 0 0; color: var(--text-muted); font-size: .82rem; }
-.watch-about-score { padding: .1rem .45rem; border-radius: var(--radius-xs); background: var(--accent); color: var(--on-accent); font-weight: 700; font-variant-numeric: tabular-nums; }
 .watch-more { padding-block-start: clamp(2rem, 4.5vw, 3.4rem); }
 .watch-more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: clamp(.8rem, 1.6vw, 1.3rem); margin: 1rem 0 0; padding: 0; list-style: none; }
 .watch-more-grid li { min-inline-size: 0; }

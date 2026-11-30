@@ -4,7 +4,7 @@ import type { LibraryStore } from '../db/library.ts'
 import type { LibraryConfig } from '../domain/config.ts'
 import { errorCode, LibraryError } from '../domain/errors.ts'
 import { readVideoDuration, validVideo } from '../storage/formats.ts'
-import { assertRootUnchanged, fileStamp, inspectMediaFile, inventory, isMissing, openMediaFile, resolveMediaRoot, sameStamp } from '../storage/paths.ts'
+import { assertRootUnchanged, inventory, isMissing, openMediaFile, resolveMediaRoot, sameStamp } from '../storage/paths.ts'
 import type { FoundFile } from '../storage/paths.ts'
 import { sweepStaging } from '../storage/uploads.ts'
 import { indexMedia, pruneOrphans } from './index-media.ts'
@@ -93,5 +93,3 @@ export function createScanner(store: LibraryStore, config: LibraryConfig, upload
 
   return { status, start, async finish() { await active } }
 }
-
-export type Scanner = ReturnType<typeof createScanner>

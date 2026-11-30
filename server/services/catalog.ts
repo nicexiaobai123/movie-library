@@ -3,7 +3,7 @@ import { extname, posix } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { AdminLibrary, AdminMedia, ClassifyInput, ClassifyResult, MediaEdit } from '../../shared/types/library.ts'
 import type { AdminMediaRecord, LibraryStore } from '../db/library.ts'
-import { adminMedia, parseList } from '../db/library.ts'
+import { adminMedia } from '../db/library.ts'
 import { recognize } from '../domain/recognition.ts'
 import type { LibraryConfig } from '../domain/config.ts'
 import { errorCode, LibraryError } from '../domain/errors.ts'
@@ -309,7 +309,7 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
   }
 
   return {
-    cards: store.browse, browse: store.browse, home: store.home, detail: store.detail,
+    browse: store.browse, home: store.home, detail: store.detail,
     actors: () => ({ items: store.actors() }),
     scanner, video, preview, poster, uploadPoster, uploadVideo, edit, classifyMany, compatibilitySource,
     forAdmin: (): AdminLibrary => ({
@@ -317,8 +317,6 @@ export function createCatalog(store: LibraryStore, config: LibraryConfig) {
       titles: store.titles(),
       scan: scanner.status(),
     }),
-    // Used by the scanner's caller to know whether a title carries its cast.
-    castOf: (titleId: string) => parseList(store.title(titleId)?.cast_members),
   }
 }
 

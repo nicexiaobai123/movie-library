@@ -148,9 +148,7 @@ const meta = computed(() => {
   text-wrap: balance;
   text-shadow: 0 2px 18px rgb(0 0 0 / 0.45);
 }
-.hero-original { margin: 0.5rem 0 0; color: var(--text-secondary); font-size: clamp(0.85rem, 1.3vw, 1rem); letter-spacing: 0.02em; }
 .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 1rem 0 0; color: var(--text-secondary); font-size: 0.86rem; }
-.hero-rating { padding: 0.1rem 0.45rem; border-radius: var(--radius-xs); background: var(--accent); color: var(--on-accent); font-weight: 700; font-variant-numeric: tabular-nums; }
 .hero-sep { color: var(--text-muted); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 0.7rem; margin: 1.6rem 0 0; }
 .hero-btn { min-block-size: 46px; padding-inline: 1.35rem; font-size: 0.92rem; }

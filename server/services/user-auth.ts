@@ -88,5 +88,3 @@ export function createUserAuth(users: UserStore) {
     },
   }
 }
-
-export type UserAuth = ReturnType<typeof createUserAuth>
