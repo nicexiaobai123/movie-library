@@ -210,6 +210,55 @@ let reportTimer: ReturnType<typeof setTimeout> | undefined
 const playbackRates = [0.75, 1, 1.25, 1.5, 2] as const
 const rateStorageKey = 'night-library:playback-rate'
 const playbackRate = ref(1)
+const speedOpen = ref(false)
+const speedControl = ref<HTMLElement | null>(null)
+const speedButton = ref<HTMLButtonElement | null>(null)
+
+function focusSpeedOption(index: number) {
+  const options = speedControl.value?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+  if (options?.length) options[(index + options.length) % options.length]?.focus({ preventScroll: true })
+}
+
+async function openSpeedMenu() {
+  settingsOpen.value = false
+  speedOpen.value = true
+  revealControls()
+  await nextTick()
+  if (speedOpen.value) focusSpeedOption(playbackRates.indexOf(playbackRate.value as typeof playbackRates[number]))
+}
+
+function closeSpeedMenu(restoreFocus = false) {
+  speedOpen.value = false
+  if (restoreFocus) speedButton.value?.focus({ preventScroll: true })
+  revealControls()
+}
+
+function toggleSpeedMenu() {
+  if (speedOpen.value) closeSpeedMenu()
+  else void openSpeedMenu()
+}
+
+function onSpeedMenuKey(event: KeyboardEvent) {
+  const options = Array.from(speedControl.value?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])
+  const index = options.indexOf(event.target as HTMLButtonElement)
+  const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1
+    : event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : null
+  if (next === null) return
+  event.preventDefault()
+  focusSpeedOption(next)
+}
+
+function onSpeedFocusOut(event: FocusEvent) {
+  if (!(event.relatedTarget instanceof Node) || !speedControl.value?.contains(event.relatedTarget)) {
+    closeSpeedMenu()
+  }
+}
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (speedOpen.value && event.target instanceof Node && !speedControl.value?.contains(event.target)) {
+    closeSpeedMenu()
+  }
+}
 
 function readStoredRate(): number {
   try {
@@ -747,6 +796,7 @@ async function toggleFullscreen() {
   const element = stage.value
   if (!element) return
   settingsOpen.value = false
+  speedOpen.value = false
   if (expandedFallback.value) {
     expandedFallback.value = false
   } else if (document.fullscreenElement === element) {
@@ -774,6 +824,11 @@ function handlePlayerKey(event: KeyboardEvent) {
     tabFocus.value = true
     return
   }
+  if (event.key === 'Escape' && speedOpen.value) {
+    closeSpeedMenu(true)
+    event.preventDefault()
+    return
+  }
   if (event.key === 'Escape' && settingsOpen.value) {
     settingsOpen.value = false
     settingsButton.value?.focus()
@@ -785,6 +840,7 @@ function handlePlayerKey(event: KeyboardEvent) {
     event.preventDefault()
     return
   }
+  if (speedOpen.value && event.target instanceof Node && speedControl.value?.contains(event.target)) return
   if (event.shiftKey || typingTarget(event.target) || !playerReady()) return
   const target = event.target instanceof Element ? event.target : null
   if (!target?.closest('.watch-transport')) tabFocus.value = false
@@ -820,6 +876,7 @@ watch(videoKey, () => {
   swipe.active = swipePreviewing.value = false
   cancelPendingSideTap()
   settingsOpen.value = false
+  speedOpen.value = false
   cancelEndedCountdown()
   revealControls()
 })
@@ -867,6 +924,7 @@ watch(stage, (element) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handlePlayerKey, true)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
   document.addEventListener('fullscreenchange', syncFullscreen)
   // Leaving mid-film should keep the position; `pagehide` fires on tab close too.
   window.addEventListener('pagehide', flushProgress)
@@ -877,6 +935,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handlePlayerKey, true)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   window.removeEventListener('pagehide', flushProgress)
   flushProgress()
@@ -978,7 +1037,7 @@ function flushProgress() {
             当前浏览器不支持网页视频。<a :href="downloadUrl" download>下载原文件</a>后可用本地播放器观看。
           </video>
 
-          <div class="watch-transport" :class="{ 'is-hidden': !controlsShown && !settingsOpen }" role="group" aria-label="播放控制">
+          <div class="watch-transport" :class="{ 'is-hidden': !controlsShown && !settingsOpen && !speedOpen }" role="group" aria-label="播放控制">
             <input
               type="range"
               dir="ltr"
@@ -1033,15 +1092,32 @@ function flushProgress() {
                 <span class="watch-transport-clock" data-test="player-clock">{{ clockTime(progress) }} / {{ clockTime(duration) }}</span>
               </div>
               <div class="watch-transport-group">
-                <label class="watch-speed" :title="`播放速度：${playbackRate}×`">
-                  <span aria-hidden="true">{{ playbackRate === 1 ? '倍速' : `${playbackRate}×` }}</span>
-                  <select
-                    :value="String(playbackRate)" aria-label="播放速度" data-test="watch-speed"
-                    @change="setPlaybackRate(($event.target as HTMLSelectElement).value); revealControls()"
+                <div ref="speedControl" class="watch-speed" @focusout="onSpeedFocusOut">
+                  <button
+                    ref="speedButton" class="watch-speed-trigger" type="button"
+                    :title="`播放速度：${playbackRate}×`" :aria-label="`播放速度，当前 ${playbackRate} 倍`"
+                    aria-haspopup="menu" :aria-expanded="speedOpen" aria-controls="watch-speed-menu"
+                    data-test="watch-speed" @click="toggleSpeedMenu" @keydown.down.prevent="openSpeedMenu"
                   >
-                    <option v-for="rate in playbackRates" :key="rate" :value="String(rate)">{{ rate }}×</option>
-                  </select>
-                </label>
+                    {{ playbackRate === 1 ? '倍速' : `${playbackRate}×` }}
+                  </button>
+                  <div
+                    v-if="speedOpen" id="watch-speed-menu" class="watch-speed-menu" role="menu"
+                    aria-label="播放速度" data-test="watch-speed-menu" @keydown="onSpeedMenuKey"
+                  >
+                    <span class="watch-speed-heading" aria-hidden="true">播放速度</span>
+                    <button
+                      v-for="rate in playbackRates" :key="rate" type="button"
+                      class="watch-speed-option" :class="{ 'is-selected': playbackRate === rate }"
+                      role="menuitemradio" :aria-checked="playbackRate === rate" tabindex="-1"
+                      :data-test="`watch-speed-${rate}`"
+                      @click="setPlaybackRate(String(rate)); closeSpeedMenu(true)"
+                    >
+                      <span>{{ rate }}×</span>
+                      <span v-if="playbackRate === rate" class="watch-speed-check" aria-hidden="true">✓</span>
+                    </button>
+                  </div>
+                </div>
                 <button
                   class="watch-transport-button" type="button" title="视频截图" aria-label="视频截图"
                   :disabled="!canCapture" data-test="player-screenshot" @click="captureFrame"
@@ -1339,7 +1415,8 @@ function flushProgress() {
 .watch-step-back { transform: rotate(180deg); }
 .watch-transport-button:hover:not(:disabled),
 .watch-transport-button[aria-expanded="true"],
-.watch-speed:hover { color: #fff; background: rgb(255 255 255 / 0.1); }
+.watch-speed-trigger:hover,
+.watch-speed-trigger[aria-expanded="true"] { color: #fff; background: rgb(255 255 255 / 0.1); }
 .watch-transport-button:disabled { opacity: 0.4; cursor: default; }
 .watch-transport-clock {
   flex: none;
@@ -1380,16 +1457,73 @@ function flushProgress() {
 .watch-transport-track:is(:hover, :focus-visible, :active):not(:disabled)::-webkit-slider-thumb { opacity: 1; }
 .watch-transport-track:is(:hover, :focus-visible, :active):not(:disabled)::-moz-range-thumb { opacity: 1; }
 .watch-speed { position: relative; font-size: clamp(11px, 3vw, 16px); }
-.watch-speed select {
-  position: absolute;
-  inset: 0;
+.watch-speed-trigger {
   inline-size: 100%;
   block-size: 100%;
-  opacity: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
-.watch-transport :is(button, input):focus-visible,
-.watch-speed:has(select:focus-visible) { outline: 2px solid var(--player-accent); outline-offset: -2px; }
+.watch-speed-menu {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 1.1rem);
+  display: grid;
+  gap: 2px;
+  inline-size: 8.75rem;
+  padding: 0.45rem;
+  border: 1px solid rgb(255 255 255 / 0.13);
+  border-radius: 12px;
+  background: rgb(22 22 22 / 0.96);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.5);
+  color: #eee;
+  font-size: 0.875rem;
+  text-shadow: none;
+}
+.watch-speed-heading {
+  padding: 0.3rem 0.6rem 0.4rem;
+  color: #a5a5a5;
+  font-size: 0.75rem;
+}
+.watch-speed-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 33px;
+  padding: 0.25rem 0.6rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.watch-speed-option:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
+.watch-speed-option.is-selected { background: rgb(255 88 51 / 0.13); color: #ff8b70; }
+.watch-speed-check { color: var(--player-accent); font-weight: 700; }
+.watch-transport :is(button, input):focus-visible { outline: 2px solid var(--player-accent); outline-offset: -2px; }
+/* Pointer use never leaves a focus frame; keyboard navigation keeps its cue. */
+.watch-transport :is(.watch-speed-trigger, .watch-speed-option):focus { outline: none; }
+.watch-stage.is-tab-focus .watch-transport :is(.watch-speed-trigger, .watch-speed-option):focus-visible {
+  outline: 2px solid var(--player-accent);
+  outline-offset: -2px;
+}
+@media (max-width: 600px) {
+  .watch-speed-menu {
+    grid-template-columns: repeat(3, 1fr);
+    inline-size: 10.5rem;
+    gap: 2px;
+  }
+  .watch-speed-heading { display: none; }
+  .watch-speed-option { justify-content: center; min-block-size: 34px; padding: 0.2rem; }
+  .watch-speed-check { margin-inline-start: 0.2rem; }
+}
 .watch-settings {
   position: absolute;
   inset-inline-end: var(--player-pad);
