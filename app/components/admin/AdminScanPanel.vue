@@ -141,7 +141,6 @@ function formatDate(value: string) {
   font-weight: 600;
 }
 .scan-time { margin-top: 0.2rem; }
-.waiting-note { margin-top: 0.7rem; }
 .scan-metrics {
   display: flex;
   flex-wrap: wrap;

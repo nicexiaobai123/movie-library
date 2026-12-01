@@ -16,7 +16,6 @@ withDefaults(defineProps<{
       <MovieArt
         :src="item.posterUrl"
         :title="item.title"
-        :year="item.year"
         :kind="item.kind"
         ratio="poster"
         :priority="priority"
@@ -84,15 +83,6 @@ withDefaults(defineProps<{
   transition: opacity var(--dur) var(--ease);
 }
 .card-overlay-top { display: flex; align-items: center; gap: 0.4rem; }
-.card-score {
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--radius-xs);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 0.7rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
 .card-year { color: var(--text-secondary); font-size: 0.72rem; }
 .card-overlay-body { display: grid; gap: 0.2rem; }
 .card-overlay-title {
@@ -115,16 +105,6 @@ withDefaults(defineProps<{
   font-weight: 600;
 }
 .card-play svg { inline-size: 0.85rem; block-size: 0.85rem; color: var(--accent); }
-.card-badge {
-  position: absolute;
-  inset-block-start: 0.5rem;
-  inset-inline-start: 0.5rem;
-  padding: 0.1rem 0.4rem;
-  border-radius: var(--radius-xs);
-  background: rgb(8 9 11 / 0.78);
-  color: var(--text-secondary);
-  font-size: 0.68rem;
-}
 .card-meta { display: grid; gap: 0.15rem; padding-block-start: 0.7rem; }
 /* Two lines, so a long title is readable instead of vanishing into an ellipsis. */
 .card-title {

@@ -6,7 +6,6 @@ import type { LibraryKind } from '#shared/types/library'
 const props = withDefaults(defineProps<{
   src: string | null
   title: string
-  year?: number | null
   kind?: LibraryKind
   ratio?: 'poster' | 'wide'
   priority?: boolean

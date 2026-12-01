@@ -77,7 +77,7 @@ const available = computed(() => Boolean(playable.value?.available))
       <article class="detail-body shell">
         <div class="poster-col">
           <div class="poster">
-            <MovieArt :src="detail.posterUrl" :title="detail.title" :year="detail.year" :kind="detail.kind" priority />
+            <MovieArt :src="detail.posterUrl" :title="detail.title" :kind="detail.kind" priority />
           </div>
         </div>
 

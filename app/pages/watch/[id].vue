@@ -1489,7 +1489,6 @@ function flushProgress() {
   overflow-wrap: anywhere;
 }
 .watch-episode { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; margin: 0; color: var(--text-secondary); font-size: 0.9rem; }
-.watch-episode-name { color: var(--text-muted); }
 
 .watch-player { margin-block-start: clamp(0.9rem, 2vw, 1.4rem); }
 .watch-stage {

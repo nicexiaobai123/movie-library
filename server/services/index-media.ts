@@ -63,17 +63,14 @@ export function indexMedia(
 }
 
 // Titles left without any file are removed, so the admin list never shows orphans.
-export function pruneOrphans(store: LibraryStore): number {
+export function pruneOrphans(store: LibraryStore): void {
   const rows = store.files()
   const live = new Set<string>()
   for (const row of rows) {
     if (row.title_id) live.add(row.title_id)
   }
-  let removed = 0
   for (const title of store.titles()) {
     if (live.has(title.id)) continue
     store.deleteTitle(title.id)
-    removed++
   }
-  return removed
 }

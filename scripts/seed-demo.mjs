@@ -41,19 +41,15 @@ const videos = []
 for (const [index, film] of films.entries()) {
   const posterFile = `posters/${String(index + 1).padStart(2, '0')}.jpg`
   const backdropFile = `posters/${String(index + 1).padStart(2, '0')}-wide.jpg`
-  let backdropPath = null
   try {
     // `still` names a cached photograph (still-01.jpg …); the demo runs offline
-    // from here, so a missing cache entry simply leaves the backdrop unset.
+    // from here, so a missing cache entry is reported rather than fetched.
     const still = await cacheImage(`${film.still}.jpg`)
     await mkdir(dirname(join(media, backdropFile)), { recursive: true })
     await copyFile(still.file, join(media, backdropFile))
-    backdropPath = backdropFile
   } catch (error) {
-    // An empty path exercises the designed fallback instead of a broken image.
     console.warn(`still failed ${film.title}: ${error.message}`)
   }
-  film.backdropPath = backdropPath
   // Posters are composed locally (title burned in) and simply skipped when absent.
   film.posterPath = existsSync(join(media, posterFile)) ? posterFile : null
 
@@ -82,29 +78,19 @@ store.transact(() => {
       year: film.year,
       description: film.description,
       poster_path: film.posterPath,
-      original_title: film.original,
-      genres: JSON.stringify(film.genres),
-      region: film.region,
-      rating: film.rating,
       runtime: film.runtime,
-      director: film.director,
       cast_members: JSON.stringify(film.cast),
-      backdrop_path: film.backdropPath,
     }, `demo:${film.title}`)
     for (const file of files) {
       const episodeId = film.kind === 'series'
-        ? store.createEpisode(titleId, 1, file.episode, null)
+        ? store.createEpisode(titleId, 1, file.episode)
         : null
       store.createFile({
         relative_path: file.relative,
         path_key: file.relative.toLowerCase(),
         size: 1947385,
         mtime: 1_700_000_000 + index,
-        state: 'published',
         available: 1,
-        valid_mp4: 1,
-        reason: null,
-        source: 'upload',
         title_id: titleId,
         episode_id: episodeId,
       })

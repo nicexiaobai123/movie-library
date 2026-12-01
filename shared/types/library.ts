@@ -146,13 +146,6 @@ export interface FavoriteList {
   items: LibraryCard[]
 }
 
-export interface PlaybackProgress {
-  titleId: string
-  episodeId: string | null
-  position: number
-  duration: number
-}
-
 export interface ContinueWatchingItem extends LibraryCard {
   episodeId: string | null
   episodeLabel: string | null
@@ -180,9 +173,4 @@ export interface ActorSummary {
 
 export interface ActorList {
   items: ActorSummary[]
-}
-
-export interface ActorDetail {
-  name: string
-  titles: LibraryCard[]
 }
