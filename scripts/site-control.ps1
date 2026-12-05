@@ -165,7 +165,10 @@ function Resolve-ManagedProcess($State) {
   $managedId = [int]$State.processId
   try { $process = Get-CimInstance Win32_Process -Filter "ProcessId = $managedId" -ErrorAction Stop } catch { throw '无法核验管理进程，请确认当前账户有权查看进程。未停止任何程序。' }
   if (-not $process) { return [pscustomobject]@{ Kind = 'stopped'; Record = $State } }
-  try { $stamp = [NightLibrary.ProcessHandle]::CreationStamp($managedId) } catch { throw '无法核验进程创建时间，未停止任何程序。' }
+  # A protected process (system or third-party security software) can be listed
+  # while refusing to open. That is not an error the operator can fix: the PID
+  # was reused, so the record is stale unless the saved address still serves.
+  try { $stamp = [NightLibrary.ProcessHandle]::CreationStamp($managedId) } catch { return [pscustomobject]@{ Kind = 'unverifiable'; Record = $State } }
   $line = [string]$process.CommandLine
   $sameEntry = [string]::Equals([string]$State.entry, $EntryPath, [StringComparison]::OrdinalIgnoreCase)
   $sameExecutable = $process.ExecutablePath -and [string]::Equals([string]$State.executable, [string]$process.ExecutablePath, [StringComparison]::OrdinalIgnoreCase)
@@ -175,6 +178,19 @@ function Resolve-ManagedProcess($State) {
     return [pscustomobject]@{ Kind = 'mismatch'; Record = $State }
   }
   return [pscustomobject]@{ Kind = 'running'; Record = $State }
+}
+
+# True when a saved record still answers, which only happens for a site this
+# script cannot inspect (for example one started from another admin session).
+function Test-RecordServing($Record) {
+  if (-not $Record) { return $false }
+  return Test-Ready ([string]$Record.url)
+}
+
+# The record is metadata written by this script. Removing a stale one never
+# stops a process and lets the next start begin from a clean state.
+function Clear-StaleRecord {
+  Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
 }
 
 function Test-Port([string]$Address, [int]$Port) {
@@ -243,8 +259,14 @@ function Show-Status {
     if (-not (Test-ManagedReady $resolved.Record)) { Write-Host '提示：进程仍在运行，但网站未通过响应和端口归属检查；可查看下方日志。' }
     Write-Host "输出日志：$($resolved.Record.stdout)"
     Write-Host "错误日志：$($resolved.Record.stderr)"
-  } elseif ($resolved.Kind -eq 'mismatch') {
-    Write-Host '状态：管理记录与当前进程不匹配。为安全起见不会停止该进程。'
+  } elseif ($resolved.Kind -in @('mismatch', 'unverifiable')) {
+    if (Test-RecordServing $resolved.Record) {
+      Write-Host "状态：记录中的网站有响应  $($resolved.Record.url)"
+      Write-Host '提示：该进程属于其他账户或受安全软件保护，脚本无法安全停止它。关闭旧窗口后按 1 重新启动即可接管。'
+    } else {
+      Write-Host '状态：上次的管理记录已失效（进程已退出或 PID 被其他程序复用）。'
+      Write-Host '提示：可以直接按 1 启动；脚本只会清理失效记录，不会停止任何程序。'
+    }
   } else {
     Write-Host '状态：脚本管理的网站未运行。'
     try {
@@ -264,6 +286,13 @@ function Start-Site {
     Write-Host "网站已经运行：$($resolved.Record.url)"
     Open-Site ([string]$resolved.Record.url)
     return
+  }
+  if ($resolved.Kind -eq 'unverifiable' -and (Test-RecordServing $resolved.Record)) {
+    throw "记录中的影视库仍有响应（$($resolved.Record.url)），但它由其他账户或受保护方式启动，脚本无法安全接管。请先关闭那个旧实例，再按 1 启动。"
+  }
+  if ($resolved.Kind -in @('mismatch', 'unverifiable')) {
+    Clear-StaleRecord
+    Write-Host '已清理失效的管理记录（未停止任何程序）。'
   }
   if (-not (Test-Path -LiteralPath $BuildPath -PathType Leaf)) { throw '未找到生产构建。请先在项目目录安装依赖并运行 pnpm build。' }
   $node = Find-Node
@@ -321,6 +350,15 @@ function Start-Site {
 function Stop-Site {
   $resolved = Resolve-ManagedProcess (Read-ManagerState)
   if ($resolved.Kind -eq 'stopped') { Write-Host '脚本管理的网站未在运行。'; return }
+  if ($resolved.Kind -eq 'unverifiable') {
+    # Nothing of ours is answering, so the record only names a reused PID.
+    if (-not (Test-RecordServing $resolved.Record)) {
+      Clear-StaleRecord
+      Write-Host '脚本管理的网站未在运行（已清理失效记录，未停止任何程序）。'
+      return
+    }
+    throw '记录中的进程属于其他账户或受安全软件保护，无法核验，因此未停止任何程序。若网站仍有响应，请关闭启动它的那个窗口。'
+  }
   if ($resolved.Kind -eq 'mismatch') { throw '管理记录与当前进程不匹配，未停止任何程序。请先检查旧实例。' }
   Write-Host '正在停止：当前播放和未完成的上传会中断。'
   try { [NightLibrary.ProcessHandle]::StopIfSame([int]$resolved.Record.processId, [string]$resolved.Record.created) } catch { throw '无法安全停止影视库进程，请检查账户权限和管理记录。' }
